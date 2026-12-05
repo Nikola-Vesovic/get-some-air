@@ -1,0 +1,143 @@
+:host {
+  position: fixed;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  background: #0b0b12;
+}
+
+.stage {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+.corner {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(11, 11, 18, 0.72);
+  cursor: pointer;
+}
+
+.corner svg {
+  width: 22px;
+  height: 22px;
+  fill: #fff;
+}
+
+.corner .stroke {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.corner.second {
+  right: calc(env(safe-area-inset-right, 0px) + 64px);
+}
+
+.pause.on {
+  background: #fff;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.pause.on svg {
+  fill: #0b0b12;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 9px rgba(255, 255, 255, 0);
+  }
+}
+
+/* Catches the "continue" tap while paused; fully transparent so every detail stays visible. */
+.pause-catcher {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  touch-action: none;
+}
+
+.paused-pill {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  z-index: 5;
+  margin: 0;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(11, 11, 18, 0.85);
+  color: #fff;
+  font: 700 12px/1 var(--mono);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.rotate {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  background: #0b0b12;
+  text-align: center;
+}
+
+.rotate p {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.rotate span {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.phone {
+  width: 46px;
+  height: 80px;
+  border: 4px solid #fff;
+  border-radius: 10px;
+  animation: turn 1.8s ease-in-out infinite;
+}
+
+@keyframes turn {
+  0%,
+  25% {
+    transform: rotate(-90deg);
+  }
+  60%,
+  100% {
+    transform: rotate(0deg);
+  }
+}

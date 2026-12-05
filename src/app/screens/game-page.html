@@ -1,0 +1,74 @@
+<canvas #canvas class="stage" aria-label="Ground to Air game"></canvas>
+
+@switch (phase()) {
+  @case ('start') {
+    <app-start-screen
+      class="overlay"
+      [initialPilot]="pilot()"
+      [challenge]="challenge"
+      (start)="startRun($event)"
+    />
+  }
+  @case ('log') {
+    @if (summary(); as result) {
+      <app-flight-log
+        class="overlay"
+        [summary]="result"
+        [rank]="rank()"
+        [shareBase]="shareBase()"
+        (playAgain)="playAgain()"
+        (changePilot)="changePilot()"
+      />
+    }
+  }
+}
+
+@if (phase() === 'playing') {
+  @if (paused()) {
+    <div class="pause-catcher" aria-hidden="true" (pointerdown)="continueFromTap($event)"></div>
+    <p class="paused-pill" role="status">PAUSED · TAP ANYWHERE TO CONTINUE</p>
+  }
+  <button
+    type="button"
+    class="corner pause"
+    [class.on]="paused()"
+    [attr.aria-label]="paused() ? 'Continue' : 'Pause'"
+    (click)="togglePause()"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      @if (paused()) {
+        <path d="M8 5.5v13l10.5-6.5z" />
+      } @else {
+        <path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z" />
+      }
+    </svg>
+  </button>
+}
+
+@if (phase() !== 'playing' || paused()) {
+  <button
+    type="button"
+    class="corner mute"
+    [class.second]="phase() === 'playing'"
+    [attr.aria-label]="muted() ? 'Unmute sound' : 'Mute sound'"
+    [attr.aria-pressed]="muted()"
+    (click)="toggleMute()"
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 9h4l5-4v14l-5-4H4z" />
+      @if (muted()) {
+        <path class="stroke" d="M16 9l5 6M21 9l-5 6" />
+      } @else {
+        <path class="stroke" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" />
+      }
+    </svg>
+  </button>
+}
+
+@if (rotate()) {
+  <div class="rotate" role="alert">
+    <div class="phone" aria-hidden="true"></div>
+    <p>ROTATE TO PORTRAIT</p>
+    <span>Ground to Air is played upright.</span>
+  </div>
+}

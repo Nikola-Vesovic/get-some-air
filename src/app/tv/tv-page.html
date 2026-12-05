@@ -1,0 +1,131 @@
+<div class="tv">
+  <section class="sky">
+    <canvas #airspace class="sky-canvas" aria-label="Live Belgrade airspace radar"></canvas>
+    <!-- Renders the emoji once at load: the first emoji layout can stall the main thread for a
+         while (font fallback), which would otherwise cut the first takeoff banner short. -->
+    <span class="glyph-warmup" aria-hidden="true">🚀🏁🛬</span>
+
+    <div class="banner-lane" aria-live="polite">
+      @for (banner of banners(); track banner.id) {
+        <div
+          class="banner"
+          [style.--accent]="banner.badge.color"
+          [style.--life]="banner.duration + 'ms'"
+        >
+          <span class="banner-emoji" aria-hidden="true">🚀</span>
+          <span
+            class="badge"
+            aria-hidden="true"
+            [style.--c1]="banner.badge.color"
+            [style.--c2]="banner.badge.shade"
+            ><b>{{ banner.badge.code }}</b></span
+          >
+          <span class="banner-text">
+            <strong>{{ banner.nickname }}</strong>
+            <span>IS UP IN THE AIR!</span>
+          </span>
+        </div>
+      }
+    </div>
+
+    <div class="toasts" aria-live="polite">
+      @for (toast of toasts(); track toast.id) {
+        <div
+          class="toast"
+          [class.podium]="toast.podium"
+          [class.emergency]="toast.emergency"
+          [style.--life]="toast.duration + 'ms'"
+        >
+          <span class="toast-emoji" aria-hidden="true">{{ toast.emoji }}</span>
+          <span
+            class="badge"
+            aria-hidden="true"
+            [style.--c1]="toast.badge.color"
+            [style.--c2]="toast.badge.shade"
+            ><b>{{ toast.badge.code }}</b></span
+          >
+          <span class="toast-text"
+            ><strong>{{ toast.nickname }}</strong> {{ toast.verdict }} — {{ toast.score }} PTS</span
+          >
+          @if (toast.podium) {
+            <span class="toast-rank">#{{ toast.rank }}</span>
+          }
+        </div>
+      }
+    </div>
+
+    <button
+      type="button"
+      class="demo"
+      [class.on]="demoEnabled()"
+      [attr.aria-pressed]="demoEnabled()"
+      (click)="toggleDemo()"
+    >
+      DEMO MODE {{ demoEnabled() ? 'ON' : 'OFF' }}
+    </button>
+  </section>
+
+  <aside class="board">
+    <header class="head">
+      <span class="conn" [class.live]="connection() === 'live'"
+        ><i aria-hidden="true">●</i> {{ connectionLabel() }}</span
+      >
+      <span>GROUND TO AIR · SQUADRON COMMAND</span>
+    </header>
+
+    <h1 class="title">TOP PILOTS — LIVE</h1>
+    <ol class="rows">
+      @for (row of rows(); track row.key; let i = $index) {
+        <li
+          class="row"
+          [attr.data-medal]="row.medal"
+          [attr.data-hl]="row.highlight"
+          [style.animation-delay.ms]="i * 45"
+        >
+          <span class="rank">{{ row.rank }}</span>
+          <span class="badge" [style.--c1]="row.badge.color" [style.--c2]="row.badge.shade"
+            ><b>{{ row.badge.code }}</b></span
+          >
+          <span class="nick">{{ row.nickname }}</span>
+          <span class="score">{{ row.score }}</span>
+        </li>
+      } @empty {
+        <li class="empty">No flights yet — be the first pilot!</li>
+      }
+    </ol>
+
+    <section class="standings">
+      <h2 class="label">AIRLINE STANDINGS</h2>
+      <ol class="strip">
+        @for (standing of standings(); track standing.id) {
+          <li class="airline" [class.lead]="standing.leader">
+            <span
+              class="badge"
+              [style.--c1]="standing.badge.color"
+              [style.--c2]="standing.badge.shade"
+              ><b>{{ standing.badge.code }}</b></span
+            >
+            <span class="airline-score">{{ standing.score }}</span>
+          </li>
+        }
+      </ol>
+    </section>
+
+    <section class="join">
+      <div class="qr">
+        <svg
+          [attr.viewBox]="qr().viewBox"
+          shape-rendering="crispEdges"
+          role="img"
+          [attr.aria-label]="'QR code for ' + joinLabel()"
+        >
+          <path [attr.d]="qr().path" />
+        </svg>
+      </div>
+      <div class="join-copy">
+        <p class="cta">SCAN TO TAKE OFF <span class="cta-sub">• UNDER 2 MIN</span></p>
+        <p class="url">{{ joinLabel() }}</p>
+      </div>
+    </section>
+  </aside>
+</div>

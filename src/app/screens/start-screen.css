@@ -1,0 +1,221 @@
+:host {
+  display: flex;
+  justify-content: center;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.panel {
+  width: min(100%, 460px);
+  margin: auto 0;
+  padding: calc(env(safe-area-inset-top, 0px) + 56px) 22px
+    calc(env(safe-area-inset-bottom, 0px) + 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.wordmark {
+  height: 22px;
+  color: #fff;
+}
+
+.brand-label {
+  font-size: 11px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.title {
+  margin: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  font-size: clamp(52px, 16vw, 84px);
+  line-height: 0.92;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.ground {
+  color: var(--amber);
+}
+
+.air {
+  background: linear-gradient(90deg, #a5f3fc, #c4b5fd 60%, #f0abfc);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.rival {
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(219, 39, 119, 0.7);
+  background: rgba(219, 39, 119, 0.16);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.rival-label {
+  display: block;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: #f9a8d4;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.label {
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.label b {
+  color: #fff;
+  letter-spacing: 0.06em;
+}
+
+input {
+  height: 52px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  outline: none;
+}
+
+input:focus {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.25);
+}
+
+.airlines {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 8px;
+}
+
+.airline {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+  transition:
+    transform 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.airline app-airline-badge {
+  font-size: min(9.5vw, 46px);
+}
+
+.airline.selected {
+  border-color: var(--c);
+  background: rgba(255, 255, 255, 0.13);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.legend {
+  display: flex;
+  justify-content: center;
+  gap: 22px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+}
+
+.icon.swipe::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -8px;
+  right: -8px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #fff, transparent);
+}
+
+.icon.tap::after {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.takeoff {
+  height: 64px;
+  margin-top: 4px;
+  border: 0;
+  border-radius: 18px;
+  background: linear-gradient(90deg, #22d3ee, #8b5cf6);
+  color: #0b0b12;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  box-shadow: 0 12px 32px rgba(139, 92, 246, 0.4);
+  cursor: pointer;
+}
+
+.takeoff:active {
+  transform: scale(0.98);
+}
+
+.meta {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.tv-link {
+  align-self: center;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
+}

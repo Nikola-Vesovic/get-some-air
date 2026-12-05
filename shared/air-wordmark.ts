@@ -1,0 +1,45 @@
+// The JetBrains Air wordmark is drawn entirely from dots.
+// Dot centres were extracted from the official logo SVG (https://www.jetbrains.com/_assets/rr/air-logo-DS7oe4qO.svg).
+export const AIR_WORDMARK_VIEWBOX = { width: 54, height: 40 } as const;
+export const AIR_WORDMARK_DOT_RADIUS = 2.34;
+export const AIR_WORDMARK_COLOR = '#19191C';
+
+export const AIR_WORDMARK_DOTS: ReadonlyArray<{ readonly x: number; readonly y: number }> = [
+  { x: 3.6, y: 27.592 },
+  { x: 7.2, y: 16.792 },
+  { x: 7.2, y: 23.992 },
+  { x: 7.2, y: 31.192 },
+  { x: 10.8, y: 16.792 },
+  { x: 10.8, y: 23.992 },
+  { x: 10.8, y: 31.192 },
+  { x: 14.4, y: 16.792 },
+  { x: 14.4, y: 23.992 },
+  { x: 14.4, y: 31.192 },
+  { x: 18.0, y: 20.392 },
+  { x: 18.0, y: 23.992 },
+  { x: 18.0, y: 27.592 },
+  { x: 18.0, y: 31.192 },
+  { x: 22.186, y: 16.792 },
+  { x: 22.186, y: 31.192 },
+  { x: 25.786, y: 16.792 },
+  { x: 25.786, y: 31.192 },
+  { x: 29.386, y: 9.592 },
+  { x: 29.386, y: 16.792 },
+  { x: 29.386, y: 20.392 },
+  { x: 29.386, y: 23.992 },
+  { x: 29.386, y: 27.592 },
+  { x: 29.386, y: 31.192 },
+  { x: 32.986, y: 31.192 },
+  { x: 36.586, y: 31.192 },
+  { x: 37.186, y: 16.792 },
+  { x: 37.186, y: 31.192 },
+  { x: 40.786, y: 20.392 },
+  { x: 40.786, y: 23.992 },
+  { x: 40.786, y: 27.592 },
+  { x: 40.786, y: 31.192 },
+  { x: 44.386, y: 16.792 },
+  { x: 44.386, y: 31.192 },
+  { x: 47.986, y: 16.792 },
+  { x: 47.986, y: 31.192 },
+  { x: 51.586, y: 20.392 },
+];

@@ -6,6 +6,9 @@
 /out-tsc
 /bazel-out
 
+# Booth leaderboard (server DATA_FILE default)
+/data
+
 # Node
 /node_modules
 npm-debug.log

@@ -1,0 +1,83 @@
+<div class="panel">
+  <header class="head">
+    <app-air-wordmark class="wordmark" />
+    <span>FLIGHT LOG</span>
+  </header>
+
+  <p class="status" [class.emergency]="!shipped()">
+    {{ flightTime() }} — {{ shipped() ? 'SHIPPED!' : 'EMERGENCY LANDING' }}
+  </p>
+
+  <div class="score-block">
+    <span class="score-label">SCORE</span>
+    <span class="score">{{ summary().score | number }}</span>
+    <span class="rank" [class.offline]="rank().state === 'offline'">{{ rankLabel() }}</span>
+  </div>
+
+  <p class="callsign">
+    <span class="nickname">{{ summary().nickname }}</span>
+    <span class="archetype">{{ summary().archetype }}</span>
+  </p>
+
+  @if (challengeResult(); as result) {
+    <p class="challenge" [class.won]="result.won">{{ result.text }}</p>
+  }
+
+  <dl class="stats">
+    <div>
+      <dt>FEATURES SHIPPED</dt>
+      <dd>{{ summary().featuresShipped }}</dd>
+    </div>
+    <div>
+      <dt>PARALLEL AGENT PEAK</dt>
+      <dd>{{ summary().agentPeak }}/{{ agentTotal }} <small>WORKSPACES</small></dd>
+    </div>
+    <div>
+      <dt>DELEGATIONS</dt>
+      <dd>{{ summary().delegations }}</dd>
+    </div>
+    <div>
+      <dt>AIRLINE</dt>
+      <dd class="airline">
+        <app-airline-badge [airline]="airline()" />
+        <span>{{ airline().name }}</span>
+      </dd>
+    </div>
+    <div>
+      <dt>REVIEW ACCURACY</dt>
+      <dd>{{ accuracy() }}</dd>
+    </div>
+    <div>
+      <dt>COFFEE SPILLED</dt>
+      <dd>{{ summary().stumbles }} <small>{{ coffeeUnit() }}</small></dd>
+    </div>
+  </dl>
+  <p class="pilot-line">You're still the pilot.</p>
+
+  <div class="actions">
+    <button type="button" class="primary" (click)="playAgain.emit()">PLAY AGAIN</button>
+    <button type="button" (click)="saveCard()" [disabled]="!cardReady()">
+      SAVE FLIGHT CARD
+    </button>
+    <button type="button" (click)="challengeFriend()">CHALLENGE A FRIEND</button>
+  </div>
+
+  <footer class="cta">
+    <strong>get some air.</strong>
+    <p>
+      Want the real multi-agent cockpit? Explore
+      <a href="https://www.jetbrains.com/air/" target="_blank" rel="noopener">JetBrains Air</a>,
+      or grab the
+      <a href="https://www.jetbrains.com/academy/student-pack/" target="_blank" rel="noopener"
+        >Free JetBrains Student Pack</a
+      >
+      for free JetBrains IDEs, an AI trial, and free <b>Junie Lite</b> in Air in IDEs.
+    </p>
+  </footer>
+
+  <button type="button" class="change" (click)="changePilot.emit()">Change callsign / airline</button>
+</div>
+
+@if (toast(); as message) {
+  <div class="toast" role="status">{{ message }}</div>
+}

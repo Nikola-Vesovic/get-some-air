@@ -1,0 +1,64 @@
+<div class="panel">
+  <div class="brand">
+    <app-air-wordmark class="wordmark" />
+    <span class="brand-label">JetBrains Air</span>
+  </div>
+
+  <h1 class="title">
+    <span class="ground">GROUND</span>
+    <span class="air">TO AIR</span>
+  </h1>
+  <p class="subtitle">JetBrains Air — Squadron Command</p>
+
+  @if (challenge(); as rival) {
+    <div class="rival">
+      <span class="rival-label">CHALLENGE</span>
+      BEAT {{ rival.name }}'S SCORE: <strong>{{ rival.score | number }}</strong>
+    </div>
+  }
+
+  <label class="field">
+    <span class="label">CALLSIGN</span>
+    <input
+      type="text"
+      [attr.maxlength]="maxLength"
+      autocomplete="off"
+      autocapitalize="characters"
+      spellcheck="false"
+      enterkeyhint="go"
+      [value]="nickname()"
+      (input)="onNicknameInput($event)"
+      (keydown.enter)="launch()"
+    />
+  </label>
+
+  <div class="field">
+    <span class="label">
+      CHOOSE YOUR AIRLINE · <b>{{ selectedAirline().name }}</b>
+    </span>
+    <div class="airlines" role="radiogroup" aria-label="Choose your airline">
+      @for (option of airlines; track option.id) {
+        <button
+          type="button"
+          class="airline"
+          role="radio"
+          [class.selected]="option.id === airline()"
+          [attr.aria-checked]="option.id === airline()"
+          [style.--c]="option.color"
+          (click)="selectAirline(option.id)"
+        >
+          <app-airline-badge [airline]="option" />
+        </button>
+      }
+    </div>
+  </div>
+
+  <div class="legend" aria-hidden="true">
+    <span class="hint"><i class="icon swipe"></i>SWIPE / DRAG</span>
+    <span class="hint"><i class="icon tap"></i>TAP</span>
+  </div>
+
+  <button type="button" class="takeoff" (click)="launch()">TAKE OFF ✈</button>
+  <p class="meta">Under 2 minutes · best with sound on</p>
+  <a class="tv-link" href="/tv" target="_blank" rel="noopener">Booth TV view ↗</a>
+</div>
