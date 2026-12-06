@@ -2,7 +2,7 @@ import { AirlineId, isAirlineId } from './airlines';
 
 export const WS_PATH = '/ws';
 export const MAX_NICKNAME_LENGTH = 16;
-export const MAX_FLIGHT_SECONDS = 100;
+export const MAX_FLIGHT_SECONDS = 125;
 export const MAX_PLAUSIBLE_SCORE = 2_000_000;
 export const LEADERBOARD_TOP_SIZE = 10;
 

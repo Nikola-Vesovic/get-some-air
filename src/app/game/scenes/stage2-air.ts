@@ -91,9 +91,13 @@ interface Epic {
   speed: number;
   label: string;
   release: boolean;
-  delegated: boolean;
-  focus: number;
-  focusDuration: number;
+  /** Taps left; every tap cracks it a bit more and the last one breaks it. */
+  hp: number;
+  maxHp: number;
+  /** Seconds left of the squadron's beam after a tap. */
+  beam: number;
+  /** Crack polylines, relative to the epic's centre; every tap adds a starburst of them. */
+  cracks: Array<Array<[number, number]>>;
   passed: boolean;
   dead: boolean;
   spark: number;
@@ -183,9 +187,46 @@ const EPIC_LABELS = [
 ];
 // Reviews announce themselves (see renderReviewOverlay), so the act banners skip them and wait
 // while one is running.
+/**
+ * A starburst of jagged crack polylines around a hit point. The release gate gets far longer,
+ * branching cracks so that after a few taps they run across the whole gate.
+ */
+function crackBundle(x: number, y: number, w: number, h: number, big: boolean): Array<Array<[number, number]>> {
+  const lines: Array<Array<[number, number]>> = [];
+  const branches = big ? randInt(6, 7) : randInt(4, 5);
+  const segments = big ? 5 : 3;
+  const [minLen, maxLen] = big ? [34, 70] : [12, 26];
+  const inside = (px: number, py: number): [number, number] => [
+    clamp(px, -w / 2 + 4, w / 2 - 4),
+    clamp(py, -h / 2 + 4, h / 2 - 4),
+  ];
+  for (let b = 0; b < branches; b++) {
+    // Big cracks favour the long horizontal axis so they spread across the gate.
+    let angle = big
+      ? (b % 2 === 0 ? 0 : Math.PI) + rand(-0.9, 0.9)
+      : (b / branches) * TAU + rand(-0.4, 0.4);
+    let [px, py] = [x, y];
+    const line: Array<[number, number]> = [[px, py]];
+    for (let k = 0; k < segments; k++) {
+      angle += rand(-0.6, 0.6);
+      const len = rand(minLen, maxLen) * (1 - k * 0.12);
+      [px, py] = inside(px + Math.cos(angle) * len, py + Math.sin(angle) * len);
+      line.push([px, py]);
+      if (big && k > 0 && Math.random() < 0.5) {
+        // A short side branch splitting off.
+        const side = angle + (Math.random() < 0.5 ? 1 : -1) * rand(0.7, 1.3);
+        const sideLen = rand(20, 40);
+        lines.push([[px, py], inside(px + Math.cos(side) * sideLen, py + Math.sin(side) * sideLen)]);
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
 const ACT_BANNERS: Array<[number, string]> = [
   [TL.stage2Start + 0.5, 'SQUADRON ONLINE'],
-  [S2.epics.firstAt - 0.5, 'TAP EPICS · DELEGATE'],
+  [S2.epics.firstAt - 0.5, 'TAP EPICS TO BREAK THEM'],
   [S2.peakTrafficAt, 'PEAK TRAFFIC'],
 ];
 const BANNER_SECONDS = 2.2;
@@ -436,12 +477,7 @@ export class Stage2Air implements Scene {
     }
     const maxCount = t < TL.graceUntil ? 3 : peak ? 5 : 4;
     const blocked = this.epicLanes();
-    let spawnY = -40;
-    for (const epic of this.epics) {
-      if (!epic.dead && epic.release) {
-        spawnY = Math.max(spawnY, epic.y + epic.h / 2 + 40);
-      }
-    }
+    const spawnY = -40;
     const interval = lerp(
       S2.waveInterval.start,
       S2.waveInterval.end,
@@ -449,7 +485,7 @@ export class Stage2Air implements Scene {
     );
     this.nextWave = t + (this.sprint ? 1.15 : interval) * rand(0.85, 1.15);
     const free = [0, 1, 2, 3, 4].filter((lane) => !blocked.has(lane));
-    if (free.length === 0 || spawnY > this.lead.y - 260) {
+    if (free.length === 0) {
       return;
     }
     // A wave never fills every lane, so there is always a gap to dodge through.
@@ -516,9 +552,10 @@ export class Stage2Air implements Scene {
         speed: (arriveY - startY) / (S2.release.arriveAt - S2.release.spawnAt),
         label: 'PRODUCTION RELEASE GATE',
         release: true,
-        delegated: false,
-        focus: 0,
-        focusDuration: 2.5,
+        hp: S2.release.taps,
+        maxHp: S2.release.taps,
+        beam: 0,
+        cracks: [],
         passed: false,
         dead: false,
         spark: 0,
@@ -535,9 +572,10 @@ export class Stage2Air implements Scene {
       speed: S2.epics.speed,
       label: this.nextEpicLabel(),
       release: false,
-      delegated: false,
-      focus: 0,
-      focusDuration: 0,
+      hp: S2.epics.taps,
+      maxHp: S2.epics.taps,
+      beam: 0,
+      cracks: [],
       passed: false,
       dead: false,
       spark: 0,
@@ -696,7 +734,7 @@ export class Stage2Air implements Scene {
   }
 
   private focusTarget(): Epic | undefined {
-    return this.epics.find((e) => e.delegated && !e.dead);
+    return this.epics.find((e) => e.beam > 0 && !e.dead);
   }
 
   private updateFiring(dt: number): void {
@@ -719,7 +757,12 @@ export class Stage2Air implements Scene {
     for (const bolt of this.bolts) {
       bolt.y -= S2.boltSpeed * dt;
       for (const epic of this.epics) {
-        if (!epic.dead && Math.abs(bolt.x - epic.x) < epic.w / 2 && Math.abs(bolt.y - epic.y) < epic.h / 2) {
+        if (
+          !epic.dead &&
+          !epic.release &&
+          Math.abs(bolt.x - epic.x) < epic.w / 2 &&
+          Math.abs(bolt.y - epic.y) < epic.h / 2
+        ) {
           epic.spark = 0.06;
           bolt.y = -999;
           break;
@@ -989,13 +1032,7 @@ export class Stage2Air implements Scene {
         continue;
       }
       epic.spark = Math.max(0, epic.spark - dt);
-      if (epic.delegated) {
-        epic.focus += dt;
-        if (epic.focus >= epic.focusDuration) {
-          this.completeEpic(epic);
-        }
-        continue;
-      }
+      epic.beam = Math.max(0, epic.beam - dt);
       epic.y += epic.speed * dt;
       if (!epic.passed && !this.ending && epic.y >= this.lead.y) {
         epic.passed = true;
@@ -1010,8 +1047,9 @@ export class Stage2Air implements Scene {
   }
 
   /**
-   * Taps (onTarget) only delegate an epic whose drawn box, grown by EPIC_TAP_MARGIN, contains the
-   * tap point; the keyboard delegates whichever epic is nearest to (x, y).
+   * Taps (onTarget) only hit an epic whose drawn box, grown by EPIC_TAP_MARGIN, contains the tap
+   * point; the keyboard hits whichever epic is nearest to (x, y). Each hit cracks it; the last one
+   * hands it to the squadron and breaks it.
    */
   private delegate(x: number, y: number, onTarget: boolean): void {
     if (this.ending) {
@@ -1019,7 +1057,7 @@ export class Stage2Air implements Scene {
     }
     const distance = (e: Epic) =>
       Math.hypot(Math.max(0, Math.abs(x - e.x) - e.w / 2), Math.max(0, Math.abs(y - e.y) - e.h / 2));
-    const live = this.epics.filter((e) => !e.dead && !e.delegated && !e.passed && e.y + e.h / 2 > 0);
+    const live = this.epics.filter((e) => !e.dead && !e.passed && e.y + e.h / 2 > 0);
     const candidates = onTarget
       ? live.filter(
           (e) =>
@@ -1041,17 +1079,29 @@ export class Stage2Air implements Scene {
       return;
     }
     const epic = candidates.sort((a, b) => distance(a) - distance(b))[0];
-    epic.delegated = true;
-    epic.focus = 0;
-    if (!epic.release) {
-      epic.focusDuration = Math.max(
-        S2.epics.focusMin,
-        S2.epics.focusBase - S2.epics.focusPerWingman * this.wingmen.length,
-      );
-    }
+    const hx = onTarget ? clamp(x - epic.x, -epic.w / 2 + 18, epic.w / 2 - 18) : rand(-epic.w / 3, epic.w / 3);
+    const hy = onTarget ? clamp(y - epic.y, -epic.h / 2 + 14, epic.h / 2 - 14) : rand(-epic.h / 4, epic.h / 4);
+    epic.hp--;
+    epic.beam = 0.28;
+    epic.spark = 0.08;
+    epic.cracks.push(...crackBundle(hx, hy, epic.w, epic.h, epic.release));
     this.ghostHint = false;
+    this.game.particles.burst(epic.x + hx, epic.y + hy, {
+      count: 14,
+      color: [COLORS.ink, COLORS.amber, '#FFFFFF'],
+      speed: [80, 260],
+      size: [2, 5],
+      life: [0.25, 0.5],
+      shape: 'dot',
+      drag: 2,
+    });
     this.game.audio.sfx('delegate');
     vibrate(HAPTICS.delegate);
+    if (epic.hp <= 0) {
+      this.completeEpic(epic);
+    } else {
+      this.game.shake(epic.release ? 5 : 3);
+    }
   }
 
   private completeEpic(epic: Epic): void {
@@ -1098,7 +1148,7 @@ export class Stage2Air implements Scene {
       if (this.ending || p.dead) {
         continue;
       }
-      const size = p.kind === 'pod' ? [100, 44] : [44, 44];
+      const size = p.kind === 'pod' ? [76, 76] : [44, 44];
       if (!rectsOverlap(leadBox, { x: p.x, y: p.y, w: size[0], h: size[1] })) {
         continue;
       }
@@ -1258,8 +1308,8 @@ export class Stage2Air implements Scene {
         : null,
       pods: this.pickups.filter((p) => p.kind === 'pod').map((p) => ({ x: p.x, y: p.y })),
       epics: this.epics
-        .filter((e) => !e.dead && !e.delegated && !e.passed && e.y + e.h / 2 > 0)
-        .map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })),
+        .filter((e) => !e.dead && !e.passed && e.y + e.h / 2 > 0)
+        .map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h, hp: e.hp, release: e.release })),
       ending: this.ending?.kind ?? null,
       kodee: this.kodee.active,
     };
@@ -1278,10 +1328,16 @@ export class Stage2Air implements Scene {
     for (const p of this.pickups) {
       this.renderPickup(ctx, p);
     }
+    // The release gate is huge, so traffic flies down over it instead of hiding behind it.
+    for (const epic of this.epics) {
+      if (epic.release) {
+        this.renderEpic(ctx, epic);
+      }
+    }
     for (const h of this.hazards) {
       this.renderHazard(ctx, h);
     }
-    for (const epic of this.epics) {
+    for (const epic of this.epics.filter((e) => !e.release)) {
       this.renderEpic(ctx, epic);
     }
     this.renderReviewLanes(ctx);
@@ -1494,12 +1550,35 @@ export class Stage2Air implements Scene {
     ctx.restore();
   }
 
+  /** Every tap leaves a bundle of cracks where the finger landed: dark grooves with a light edge. */
+  private renderCracks(ctx: CanvasRenderingContext2D, epic: Epic): void {
+    if (epic.cracks.length === 0) {
+      return;
+    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const widths = epic.release ? [11, 3.5] : [5, 1.6];
+    const colors = ['rgba(0, 0, 0, 0.9)', 'rgba(255, 255, 255, 0.9)'];
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = colors[pass];
+      ctx.lineWidth = widths[pass];
+      ctx.beginPath();
+      for (const line of epic.cracks) {
+        ctx.moveTo(epic.x + line[0][0], epic.y + line[0][1]);
+        for (let k = 1; k < line.length; k++) {
+          ctx.lineTo(epic.x + line[k][0], epic.y + line[k][1]);
+        }
+      }
+      ctx.stroke();
+    }
+  }
+
   private renderEpic(ctx: CanvasRenderingContext2D, epic: Epic): void {
     const { x, y, w, h } = epic;
     const left = x - w / 2;
     const top = y - h / 2;
     const t = this.t;
-    const shake = epic.delegated ? Math.sin(t * 60) * 3 * (epic.focus / epic.focusDuration) : 0;
+    const shake = epic.beam > 0 ? Math.sin(t * 90) * 5 * (epic.beam / 0.28) : 0;
     ctx.save();
     ctx.translate(shake, 0);
     ctx.fillStyle = COLORS.ink;
@@ -1524,23 +1603,11 @@ export class Stage2Air implements Scene {
         ctx.fillRect(left + 14, top + 30 + bar * 26, w - 28, 14);
       }
     }
-    if (epic.delegated) {
-      const p = epic.focus / epic.focusDuration;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
-      for (let c = 0; c < Math.floor(p * 8); c++) {
-        const cx = left + ((c * 97) % w);
-        ctx.beginPath();
-        ctx.moveTo(cx, top + 16);
-        ctx.lineTo(cx + 14, top + h * 0.45);
-        ctx.lineTo(cx - 6, top + h * 0.7);
-        ctx.lineTo(cx + 10, top + h);
-        ctx.stroke();
-      }
-    }
+    this.renderCracks(ctx, epic);
     ctx.restore();
-    ctx.strokeStyle = epic.delegated ? COLORS.cyan : COLORS.amber;
-    ctx.lineWidth = epic.delegated ? 4 + Math.sin(t * 20) * 2 : 3;
+    const damaged = epic.hp < epic.maxHp;
+    ctx.strokeStyle = epic.beam > 0 ? '#FFFFFF' : damaged ? COLORS.cyan : COLORS.amber;
+    ctx.lineWidth = epic.beam > 0 ? 6 : 3;
     roundRectPath(ctx, left, top, w, h, 14);
     ctx.stroke();
 
@@ -1556,29 +1623,19 @@ export class Stage2Air implements Scene {
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(epic.label, x, top + (epic.release ? h - 22 : h * 0.52));
 
-    if (epic.delegated) {
-      const p = clamp(epic.focus / epic.focusDuration, 0, 1);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
-      ctx.fillRect(left + 16, top + h - 14, w - 32, 6);
-      ctx.fillStyle = COLORS.cyan;
-      ctx.fillRect(left + 16, top + h - 14, (w - 32) * p, 6);
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(t * 3);
-      ctx.strokeStyle = COLORS.cyan;
-      ctx.lineWidth = 3;
+    // One pip per tap still needed.
+    const pip = 9;
+    const gap = 8;
+    const rowW = epic.maxHp * pip * 2 + (epic.maxHp - 1) * gap;
+    for (let i = 0; i < epic.maxHp; i++) {
+      const px = x - rowW / 2 + pip + i * (pip * 2 + gap);
+      const py = top + h - (epic.release ? 46 : 18);
       ctx.beginPath();
-      ctx.arc(0, 0, 30, 0, TAU);
-      ctx.stroke();
-      for (let i = 0; i < 4; i++) {
-        ctx.rotate(TAU / 4);
-        ctx.beginPath();
-        ctx.moveTo(22, 0);
-        ctx.lineTo(40, 0);
-        ctx.stroke();
-      }
-      ctx.restore();
-    } else if (!epic.passed) {
+      ctx.arc(px, py, pip * 0.7, 0, TAU);
+      ctx.fillStyle = i < epic.hp ? COLORS.amber : 'rgba(255, 255, 255, 0.18)';
+      ctx.fill();
+    }
+    if (!epic.passed) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 8);
       const ix = left + w - 26;
       const iy = top + 34;
@@ -1629,8 +1686,8 @@ export class Stage2Air implements Scene {
     ctx.fillStyle = '#FFFFFF';
     ctx.strokeStyle = COLORS.ink;
     ctx.lineWidth = 5;
-    ctx.strokeText('TAP = DELEGATE', x, y + 108);
-    ctx.fillText('TAP = DELEGATE', x, y + 108);
+    ctx.strokeText('TAP TAP TAP!', x, y + 108);
+    ctx.fillText('TAP TAP TAP!', x, y + 108);
     ctx.restore();
   }
 
@@ -1858,30 +1915,37 @@ export class Stage2Air implements Scene {
       ctx.beginPath();
       ctx.arc(0, 0, 60, 0, TAU);
       ctx.stroke();
-      ctx.fillStyle = agent.color;
-      roundRectPath(ctx, -58, -20, 116, 40, 20);
-      ctx.fill();
-      ctx.strokeStyle = COLORS.ink;
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      // Same dark logo badge as the wingman craft, so the pod reads as "this agent joins".
+      // Just the agent's logo on a big badge, like the wingman it becomes.
       ctx.fillStyle = COLORS.ink;
       ctx.beginPath();
-      ctx.arc(-38, 0, 16, 0, TAU);
+      ctx.arc(0, 0, 30, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = agent.color;
+      ctx.lineWidth = 5;
       ctx.stroke();
-      ctx.font = monoFont(15, 800);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      if (!drawAgentLogo(ctx, agent.id, -38, 0, 21)) {
+      if (!drawAgentLogo(ctx, agent.id, 0, 0, 36)) {
+        ctx.font = monoFont(26, 800);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillStyle = agent.color;
-        ctx.fillText(agent.name.charAt(0), -38, 1);
+        ctx.fillText(agent.name.charAt(0), 0, 1);
       }
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = monoFont(14, 800);
-      ctx.fillText(`+ ${agent.name}`, 14, 1, 72);
+      // A small "+" bubble: this one joins your squadron.
+      ctx.fillStyle = agent.color;
+      ctx.beginPath();
+      ctx.arc(24, -24, 12, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(18, -24);
+      ctx.lineTo(30, -24);
+      ctx.moveTo(24, -30);
+      ctx.lineTo(24, -18);
+      ctx.stroke();
     } else {
       ctx.rotate(Math.sin(p.phase * 2) * 0.3);
       const g = ctx.createLinearGradient(-16, -18, 16, 18);

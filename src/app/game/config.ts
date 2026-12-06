@@ -10,12 +10,12 @@ export const CONFIG = {
     maxHeight: 1300,
   },
   timeline: {
-    runwayStart: 30,
-    takeoffAt: 32,
-    stage2Start: 35.5,
-    graceUntil: 41,
-    sprintStart: 88,
-    maxSeconds: 100,
+    runwayStart: 38.9,
+    takeoffAt: 41.8,
+    stage2Start: 45.3,
+    graceUntil: 50.8,
+    sprintStart: 111,
+    maxSeconds: 125,
   },
   input: {
     tapMaxMs: 200,
@@ -26,14 +26,14 @@ export const CONFIG = {
     spawnZ: 56,
     /** 0–introSeconds: the "READY. / RUN" boot screen. */
     introSeconds: 2,
-    /** "THE OLD WAY" title with the controls line stays up until here. */
-    titleUntil: 5.6,
+    /** The "THE OLD WAY" title stays up until here; the lessons explain the controls. */
+    titleUntil: 3.6,
     /**
      * The tutorial: one step per action (smash, swipe, jump). Each step shows its instruction over
      * empty lanes for cardSeconds, then sends two practice obstacles slowly, one after the other.
      */
     tutorial: {
-      start: 5.6,
+      start: 3.6,
       stepSeconds: 5.6,
       cardSeconds: 2.1,
       firstAt: 2.0,
@@ -44,15 +44,13 @@ export const CONFIG = {
     /** After the tutorial everything comes together, speeding up from speedStart to speedEnd. */
     speedStart: 17,
     speedEnd: 24,
-    spawnStopAt: 29,
+    spawnStopAt: 36.4,
     /** Seconds between obstacle waves in the mixed part, early → late. */
     gapStart: 1.15,
     gapEnd: 0.9,
     /** Seconds into the mixed part before a wave can have two obstacles (one lane stays free). */
     pairAfter: 2,
     pairChance: 0.3,
-    kodeeAt: 24.6,
-    kodeeSeconds: 3.4,
     bashRange: 15,
     jumpDuration: 0.62,
     jumpHeight: 120,
@@ -93,21 +91,22 @@ export const CONFIG = {
     },
     hazardHp: { bug: 3, lint: 2, refactor: 7 },
     /** From here on waves get bigger swarms and refactor clusters become common. */
-    peakTrafficAt: 61.5,
+    peakTrafficAt: 80,
     /** Kodee cheers the squadron on ("GET SOME AIR!") around the middle of the flight. */
-    kodeeAt: 62.5,
+    kodeeAt: 81,
     kodeeSeconds: 3.4,
     /**
      * Code reviews take over the screen on their own (like the lasers in Jetpack Joyride):
      * everything else clears, lanes light up green (approve) or red (revert), and the review line
      * sweeps down slowly enough to read the change.
      */
-    reviews: { at: [45, 56.5, 68, 79], warnSeconds: 1.0, travelSeconds: 4.4, riskyChance: 0.4 },
-    epics: { firstAt: 49.5, every: 6, speed: 115, focusBase: 2.4, focusPerWingman: 0.25, focusMin: 1.4 },
-    cores: { from: 50, every: 4.2 },
+    reviews: { at: [54.8, 66.5, 78, 90, 101.5], warnSeconds: 1.0, travelSeconds: 2.9, riskyChance: 0.4 },
+    /** Epics crack a little with every tap and break on the last one. */
+    epics: { firstAt: 59.3, every: 6, speed: 115, taps: 3 },
+    cores: { from: 60, every: 4.2 },
     /** One pod per pickable agent (Claude, Codex, Copilot); a missed one is retried. */
-    pods: { at: [37.5, 40.5, 50.5], retryEvery: 8 },
-    release: { spawnAt: 89, arriveAt: 98.5 },
+    pods: { at: [47.3, 50.3, 60.3], retryEvery: 8 },
+    release: { spawnAt: 112, arriveAt: 123.5, taps: 6 },
     combo: [1, 2, 4, 8],
   },
 } as const;

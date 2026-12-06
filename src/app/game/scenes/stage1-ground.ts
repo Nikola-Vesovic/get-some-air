@@ -15,7 +15,7 @@ import {
   randInt,
 } from '../engine/math';
 import { createCanvas } from '../engine/sprite-cache';
-import { KodeeCameo, preloadKodee } from '../kodee';
+import { preloadKodee } from '../kodee';
 import {
   DeveloperPose,
   drawDeveloper,
@@ -45,7 +45,6 @@ type ObstacleKind =
   | 'legacy'
   | 'null'
   | 'spaghetti'
-  | 'boilerplate'
   | 'meeting';
 type Verb = 'tap' | 'swipe' | 'jump';
 
@@ -63,50 +62,32 @@ interface KindSpec {
 /** The old way of working, one obstacle at a time. Stage 2 reuses these names for its epics. */
 const KINDS: Record<ObstacleKind, KindSpec> = {
   bug: { sign: ['BUG'], verb: 'tap', hp: 1, jumpable: true, lanes: 1, height: 70 },
-  legacy: { sign: ['LEGACY', 'CODE'], verb: 'swipe', hp: 0, jumpable: false, lanes: 1, height: 150 },
+  legacy: { sign: ['LEGACY', 'CODE'], verb: 'swipe', hp: 0, jumpable: false, lanes: 1, height: 240 },
   merge: { sign: ['MERGE', 'CONFLICT'], verb: 'swipe', hp: 0, jumpable: false, lanes: 2, height: 225 },
-  boilerplate: { sign: ['BOILER-', 'PLATE'], verb: 'tap', hp: 2, jumpable: true, lanes: 1, height: 72 },
   null: { sign: ['NULL'], verb: 'jump', hp: 0, jumpable: true, lanes: 1, height: 12 },
-  tests: { sign: ['MANUAL', 'TESTS'], verb: 'tap', hp: 2, jumpable: true, lanes: 1, height: 74 },
+  tests: { sign: ['MANUAL', 'TESTS'], verb: 'tap', hp: 1, jumpable: true, lanes: 1, height: 74 },
   meeting: { sign: ['MEETING'], verb: 'swipe', hp: 0, jumpable: false, lanes: 1, height: 165 },
   spaghetti: { sign: ['SPAGHETTI', 'CODE'], verb: 'jump', hp: 0, jumpable: true, lanes: 2, height: 40 },
 };
 
 const ALL_KINDS = Object.keys(KINDS) as ObstacleKind[];
 /** Kinds the tutorial doesn't teach show up first in the mixed part, straight down your lane. */
-const LATE_KINDS: readonly ObstacleKind[] = ['boilerplate', 'meeting'];
+const LATE_KINDS: readonly ObstacleKind[] = ['meeting'];
 
 interface TutorialStep {
   verb: Verb;
   kinds: readonly [ObstacleKind, ObstacleKind];
-  title: string;
-  what: string;
-  why: string;
+  /** The action, as big as possible. */
+  lines: readonly string[];
+  /** Optional reward line under it. */
+  reward?: string;
 }
 
 /** One lesson per action, each followed by two slow practice obstacles. Meetings are never taught. */
 const TUTORIAL: readonly TutorialStep[] = [
-  {
-    verb: 'tap',
-    kinds: ['bug', 'tests'],
-    title: 'TAP = SMASH',
-    what: 'BUGS + MANUAL TESTS',
-    why: '+100 POINTS PER SMASH!',
-  },
-  {
-    verb: 'swipe',
-    kinds: ['merge', 'legacy'],
-    title: 'SWIPE ← → = DODGE',
-    what: 'MERGE CONFLICTS + LEGACY CODE',
-    why: 'TOO BIG TO SMASH. CHANGE LANES!',
-  },
-  {
-    verb: 'jump',
-    kinds: ['null', 'spaghetti'],
-    title: 'SWIPE ↑ = JUMP',
-    what: 'NULLS + SPAGHETTI CODE',
-    why: 'JUMP RIGHT OVER THEM!',
-  },
+  { verb: 'tap', kinds: ['bug', 'tests'], lines: ['TAP', 'TO SMASH'], reward: '+100 POINTS PER SMASH!' },
+  { verb: 'swipe', kinds: ['merge', 'legacy'], lines: ['SWIPE ← →', 'TO DODGE'] },
+  { verb: 'jump', kinds: ['null', 'spaghetti'], lines: ['SWIPE ↑', 'TO JUMP'] },
 ];
 /** When everything comes together and the speed starts climbing. */
 const MIX_START = TUT.start + TUTORIAL.length * TUT.stepSeconds;
@@ -118,7 +99,6 @@ const HINTS: Record<Verb, string> = { tap: 'TAP TO SMASH!', swipe: 'SWIPE ← �
 const DEBRIS: Record<ObstacleKind, readonly string[]> = {
   bug: ['#2E1C12', '#7A4A28', '#9BC45A'],
   legacy: ['#B07A45', '#7C522B', '#4A3221'],
-  boilerplate: ['#C59A62', '#9A733F', '#E2C98A'],
   tests: ['#F3F0E4', '#BFDCB5', '#FFFFFF'],
   merge: ['#8C949A'],
   null: ['#0E0B09'],
@@ -179,7 +159,7 @@ interface PlacedSign {
 }
 
 /**
- * 0–32 s, "the old way": an 80s office drawn in real low-resolution pixels. A coffee-carrying
+ * 0–42 s, "the old way": an 80s office drawn in real low-resolution pixels. A coffee-carrying
  * developer runs from a giant bug, handling every obstacle by hand, until the exit doors with
  * the Air sign open onto the takeoff. It opens with a short tutorial (smash, dodge, jump), then
  * mixes everything at a rising speed.
@@ -190,17 +170,6 @@ export class Stage1Ground implements Scene {
   private readonly buffer = new PixelBuffer();
   private readonly leapBuffer = new PixelBuffer(true);
   private readonly corridor = new Corridor(this.buffer);
-  private readonly kodee = new KodeeCameo({
-    pose: 'waving',
-    lines: ["THAT'S THE DRIVE", 'TO DEVELOP!'],
-    duration: S1.kodeeSeconds,
-    cardSize: 150,
-    fontSize: 24,
-    layout: (view) => ({
-      cardY: Math.max(view.safeTop + 150, view.height * 0.17),
-      bubbleBelow: false,
-    }),
-  });
   private obstacles: Obstacle[] = [];
   private bits: Bit[] = [];
   private popups: Popup[] = [];
@@ -231,6 +200,7 @@ export class Stage1Ground implements Scene {
     private readonly game: GameContext,
     private readonly session: RunSession,
   ) {
+    // Kodee appears in Stage 2; load the artwork early so it is ready by then.
     preloadKodee();
   }
 
@@ -338,11 +308,6 @@ export class Stage1Ground implements Scene {
         : approach(this.pressure, base, 2.5, dt);
     this.game.audio.setIntensity(invLerp(S1.titleUntil, TL.runwayStart, t));
 
-    if (!this.kodee.started && t >= S1.kodeeAt) {
-      this.kodee.start(this.lane === 2 ? -1 : 1);
-      this.game.audio.sfx('kodee');
-    }
-    this.kodee.update(dt);
 
     if (t >= TL.takeoffAt && !this.tookOff) {
       this.takeoff();
@@ -668,7 +633,6 @@ export class Stage1Ground implements Scene {
       phase: this.phase(t),
       speed: Math.round(this.speed * 10) / 10,
       lane: this.lane,
-      kodee: this.kodee.active,
       obstacles: this.obstacles
         .filter((o) => !o.resolved)
         .map((o) => ({ kind: o.kind, lanes: o.lanes, z: Math.round(o.z * 10) / 10, hp: o.hp })),
@@ -684,7 +648,6 @@ export class Stage1Ground implements Scene {
     this.renderScanlines(ctx);
     this.renderSigns(ctx, frame);
     this.renderPopups(ctx);
-    this.kodee.render(ctx, this.game.view);
     this.renderTutorial(ctx);
     this.renderHud(ctx);
     this.renderIntro(ctx);
@@ -741,9 +704,6 @@ export class Stage1Ground implements Scene {
         break;
       case 'tests':
         this.buffer.sprite(art.tests, x, y, (0.95 * unit) / art.tests.width);
-        break;
-      case 'boilerplate':
-        this.buffer.sprite(art.boilerplate, x, y, (1.0 * unit) / art.boilerplate.width);
         break;
       case 'meeting':
         this.buffer.sprite(art.meeting, x, y, (0.95 * unit) / art.meeting.width);
@@ -984,7 +944,7 @@ export class Stage1Ground implements Scene {
       const alpha =
         clamp(invLerp(0, 0.2, local), 0, 1) * (1 - clamp(invLerp(TUT.cardSeconds - 0.3, TUT.cardSeconds, local), 0, 1));
       if (alpha > 0) {
-        this.drawLesson(ctx, TUTORIAL[step], step, local, alpha);
+        this.drawLesson(ctx, TUTORIAL[step], local, alpha);
       }
       return;
     }
@@ -1004,31 +964,37 @@ export class Stage1Ground implements Scene {
     }
   }
 
-  private drawLesson(ctx: CanvasRenderingContext2D, lesson: TutorialStep, index: number, local: number, alpha: number): void {
+  private drawLesson(ctx: CanvasRenderingContext2D, lesson: TutorialStep, local: number, alpha: number): void {
     const { width, height } = this.game.view;
     const color = VERB_COLOR[lesson.verb];
     const w = width - 28;
-    const h = 300;
+    const h = lesson.reward ? 330 : 290;
     const left = 14;
     const top = height * 0.36 - h / 2;
     const pop = easeOutBack(clamp(local / 0.3, 0, 1));
+    const cx = width / 2;
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(width / 2, top + h / 2);
+    ctx.translate(cx, top + h / 2);
     ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
-    ctx.translate(-width / 2, -(top + h / 2));
+    ctx.translate(-cx, -(top + h / 2));
     ctx.fillStyle = color;
     ctx.fillRect(left - 5, top - 5, w + 10, h + 10);
     ctx.fillStyle = 'rgba(30, 25, 20, 0.96)';
     ctx.fillRect(left, top, w, h);
-    const cx = width / 2;
-    drawPixelText(ctx, `LESSON ${index + 1}/${TUTORIAL.length}`, cx, top + 18, 2.2, RETRO.creamShade, { align: 'center' });
-    drawPixelText(ctx, lesson.title, cx, top + 52, 4.4, color, { align: 'center', shadow: RETRO.ink });
-    drawPixelText(ctx, lesson.what, cx, top + 112, 2.4, RETRO.cream, { align: 'center' });
-    drawPixelText(ctx, lesson.why, cx, top + 146, lesson.verb === 'tap' ? 3 : 2.4, lesson.verb === 'tap' ? RETRO.amber : RETRO.cream, {
-      align: 'center',
+    const longest = Math.max(...lesson.lines.map((line) => line.length));
+    const cell = Math.min(8, (w - 40) / (longest * 6));
+    lesson.lines.forEach((line, i) => {
+      drawPixelText(ctx, line, cx, top + 30 + i * cell * 10, cell, i === 0 ? color : RETRO.cream, {
+        align: 'center',
+        shadow: RETRO.ink,
+      });
     });
-    this.drawGesture(ctx, lesson.verb, cx, top + 238, local, color);
+    const below = top + 30 + lesson.lines.length * cell * 10;
+    if (lesson.reward) {
+      drawPixelText(ctx, lesson.reward, cx, below + 4, 3, RETRO.amber, { align: 'center' });
+    }
+    this.drawGesture(ctx, lesson.verb, cx, top + h - 50, local, color);
     ctx.restore();
   }
 
@@ -1074,11 +1040,8 @@ export class Stage1Ground implements Scene {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.fillStyle = 'rgba(30, 25, 20, 0.88)';
-    ctx.fillRect(0, cy - 24, width, 122);
+    ctx.fillRect(0, cy - 24, width, 92);
     drawPixelText(ctx, 'THE OLD WAY', width / 2, cy, 6.4, RETRO.cream, { align: 'center', shadow: RETRO.ink });
-    drawPixelText(ctx, 'SWIPE ← → · SWIPE ↑ JUMP · TAP SMASH', width / 2, cy + 66, 2.3, RETRO.amber, {
-      align: 'center',
-    });
     ctx.restore();
   }
 

@@ -140,7 +140,7 @@ export function drawLeadCraft(
   ctx.restore();
 }
 
-/** Small agent drone: the agent's logo on a dark badge with stub wings, and its name underneath. */
+/** Small agent drone: the agent's logo on a dark badge with stub wings (name underneath only if `label`). */
 export function drawWingman(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -204,7 +204,7 @@ export function drawWingman(
     ctx.fillText(agent.name.charAt(0), 0, 1);
   }
 
-  if (options.label !== false) {
+  if (options.label === true) {
     ctx.font = monoFont(10, 800);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

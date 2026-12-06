@@ -33,7 +33,16 @@ const BUG_ROWS = [
   ],
 ] as const;
 
+/** Old wooden cabinets stacked taller than a jump, so the only way past is another lane. */
 const LEGACY_ROWS = [
+  '....kkkkkkkkkk....',
+  '....kBBBBBBBBk....',
+  '....kBbbbbbbBk....',
+  '....kBBnnnnBBk....',
+  '....kBBnBnnBBk....',
+  '....kBBnnnnBBk....',
+  '....kBbbbbbbBk....',
+  '....kkkkkkkkkk....',
   '..kkkkkkkkkkkkkk..',
   '..kBBBBBBBBBBBBk..',
   '..kBbbbbbbbbbbBk..',
@@ -71,19 +80,6 @@ const TESTS_ROWS = [
   'kkkkkkkkkkkkkkkkkk',
 ];
 
-const BOILERPLATE_ROWS = [
-  '......kkkkkkkk......',
-  '......kcccttck......',
-  '......kcccttck......',
-  '......kCCCttCk......',
-  '..kkkkkkkkkkkkkkkk..',
-  '..kcccttckkcccttck..',
-  '..kcccttckkcccttck..',
-  '..kcccttckkcccttck..',
-  '..kCCCttCkkCCCttCk..',
-  '..kkkkkkkkkkkkkkkk..',
-];
-
 const MEETING_ROWS = [
   '......kkkk......',
   '..kkkkkkkkkkkk..',
@@ -113,7 +109,6 @@ let compiled: {
   bug: HTMLCanvasElement[];
   legacy: HTMLCanvasElement;
   tests: HTMLCanvasElement;
-  boilerplate: HTMLCanvasElement;
   meeting: HTMLCanvasElement;
 } | null = null;
 
@@ -124,7 +119,6 @@ export function sprites(): NonNullable<typeof compiled> {
       bug: BUG_ROWS.map((rows) => compileSprite(rows)),
       legacy: compileSprite(LEGACY_ROWS),
       tests: compileSprite(TESTS_ROWS),
-      boilerplate: compileSprite(BOILERPLATE_ROWS),
       meeting: compileSprite(MEETING_ROWS),
     };
   }

@@ -1,38 +1,39 @@
 # Ground to Air: Squadron Command
 
-A booth game of up to 100 seconds for JetBrains career-fair stands. Visitors scan a QR code on the
+A booth game of about two minutes (125 s max) for JetBrains career-fair stands. Visitors scan a QR code on the
 booth monitor and play on their own phones, in portrait. One developer lives through two eras of
 software development:
 
-1. **The old way (0–30 s):** after a 2-second "READY. / RUN" home-computer boot screen, an 80s office drawn in real 8-bit pixels. A funny developer
+1. **The old way (0–42 s):** after a 2-second "READY. / RUN" home-computer boot screen, an 80s office drawn in real 8-bit pixels. A funny developer
    (glasses, mustache, sweater vest, coffee mug) runs from a giant bug and handles every
    obstacle by hand.
    - Every obstacle carries a sign naming a real developer problem: BUG, MANUAL TESTS,
-     MERGE CONFLICT, LEGACY CODE, NULL, SPAGHETTI CODE, BOILERPLATE, MEETING.
+     MERGE CONFLICT, LEGACY CODE, NULL, SPAGHETTI CODE, MEETING.
    - The sign's colour tells you what to do: amber = tap, red = swipe, blue = jump.
-   - **Tutorial (5.6–22.4 s):** three lessons: tap to smash (bugs and manual tests, for
+   - **Tutorial (3.6–20.4 s):** three lessons: tap to smash (bugs and manual tests, for
      points), swipe to dodge (merge conflicts and legacy code), swipe up to jump (nulls and
-     spaghetti code). Each lesson shows its card over empty lanes, then sends two slow practice
-     obstacles. Meetings are never explained.
-   - **All together (22.4–29 s):** everything mixed, faster and faster.
+     spaghetti code). Each lesson card shows just the action over empty lanes, then sends two
+     slow practice obstacles. Meetings are never explained.
+   - **All together (20.4–36.4 s):** everything mixed, faster and faster.
    - Every hit spills his coffee; the Flight Log counts the cups.
-   - Around 25 s, Kodee leans in from the side: *"THAT'S THE DRIVE TO DEVELOP!"*
-   - Every obstacle and how to beat it: [docs/OBSTACLES.md](docs/OBSTACLES.md).
-2. **The remaster (30–35.5 s):** the corridor ends at exit doors under an amber dot-matrix
+   - After the last obstacle (about 39 s) the corridor clears, the developer sprints with the
+     giant bug right behind him and leaps through the exit doors under the Air sign.
+   - Every obstacle, what it means and how to beat it: [docs/OBSTACLES.md](docs/OBSTACLES.md).
+2. **The remaster (42–45.3 s):** the corridor ends at exit doors under an amber dot-matrix
    Air sign.
    - The 8-bit office shatters into pixel tiles.
    - The sign's LED dots fly up and lock into a giant AIR logo, with a flash, light rays and
      shockwaves.
    - The sky sharpens from chunky pixels into HD and the music switches to the modern version.
    - The logo's dots stream down into your jet plus Junie: *"WE'RE UP IN THE AIR NOW!"*
-3. **The new era, with Air (35.5–100 s):**
+3. **The new era, with Air (45.3–125 s):**
    - Fly a squadron of agents; Claude, Codex and Copilot join as pickups.
    - Code reviews take over the screen one at a time: everything else clears, the lanes light
      up green (approve) or red (revert), and you read the change and fly into the right colour.
-   - Tap directly on epics to delegate them. The first ones are the same LEGACY CODE and MANUAL TESTS you
+   - Tap directly on epics to break them: every tap cracks them (3 taps; the final release gate takes 6). The first ones are the same LEGACY CODE and MANUAL TESTS you
      fought by hand.
    - Keep Production Stability above zero, then ship the release.
-   - Around 63 s, Kodee cheers from a corner: *"GET SOME AIR!"*
+   - Around 81 s, Kodee (the only time it appears) cheers from a corner: *"GET SOME AIR!"*
    - The same developer is now the pilot (portrait in the HUD), and his coffee finally stays
      in the mug.
 
@@ -128,7 +129,7 @@ To override the QR target without restarting, open `/tv?url=https://…`.
 | Stage | Touch | Keyboard |
 | --- | --- | --- |
 | Ground | Swipe ← → to change lane, swipe ↑ to jump, tap to smash | Arrows / WASD, Space |
-| Air | Drag to steer into a green (approve) or red (revert) lane at reviews, tap directly on an epic to delegate it | Arrows / A D, E or Space |
+| Air | Drag to steer into a green (approve) or red (revert) lane at reviews, tap directly on an epic (3×) to break it | Arrows / A D, E or Space |
 | Any time | Pause button (top right); while paused, tap anywhere to continue | Escape |
 
 Pausing freezes the game without dimming or blurring it, so players can study the screen. While
@@ -162,8 +163,8 @@ URL parameters (combine as needed):
 All gameplay tuning lives in [`src/app/game/config.ts`](src/app/game/config.ts):
 
 - the timeline;
-- speeds and spawn schedules, including when each Stage 1 obstacle unlocks;
-- Kodee's appearances;
+- speeds and spawn schedules, including the Stage 1 tutorial;
+- Kodee's appearance;
 - scoring, combo and stability.
 
 ```bash
@@ -175,7 +176,7 @@ npm run typecheck    # app + server TypeScript
 ## Project layout
 
 ```
-docs/OBSTACLES.md    every obstacle in both stages and how to beat it
+docs/OBSTACLES.md    every obstacle in both stages: what it means, how it looks, how to beat it
 shared/              protocol types + validators, IDE airlines, Air wordmark dot geometry
 server/              Express + ws: scores API, leaderboard persistence, live TV events, static hosting
 src/app/game/        canvas engine, scenes (ground, takeoff, air), procedural audio, haptics, network
@@ -205,7 +206,8 @@ This is a hackathon prototype and not an official JetBrains product. Before show
 
   It is not an Air mascot, so check with the JetBrains organizers that they're happy to see it
   in an Air game.
-- **Third-party agent names:** wingmen are labelled Junie, Claude, Codex and Copilot. Air does
+- **Third-party agent names:** wingmen and pods show only logos, but the "+ CLAUDE JOINED"
+  pickup callouts still name Junie, Claude, Codex and Copilot. Air does
   run GitHub Copilot, Claude and Codex agents, but the names still need brand approval, or
   should be renamed in `src/app/game/craft.ts`.
 - **Agent logos:** the wingman badges show the Junie, Claude, OpenAI (for Codex) and GitHub
@@ -218,8 +220,8 @@ This is a hackathon prototype and not an official JetBrains product. Before show
   - The parallel-agent stat says **"WORKSPACES"**, after Air's own wording ("parallel
     workspaces").
   - The earlier "Air Context radar" and "automations" mechanics were removed.
-- **Slogans:** Kodee's line uses JetBrains' slogan since 2015, "The Drive to Develop". The
-  end-screen line "get some air" is Air's tagline.
+- **Slogans:** Kodee's "GET SOME AIR!" and the end-screen line "get some air" use Air's
+  tagline.
 - **Flight Log offer:** the footer mentions the free Student Pack and free Junie Lite. Junie
   Lite's free availability is time-limited (documented until 31 Dec 2026), so update the copy
   when that changes.
