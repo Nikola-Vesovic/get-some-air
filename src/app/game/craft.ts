@@ -1,6 +1,7 @@
 import { Airline } from '../../../shared/airlines';
 import { shadeColor, withAlpha } from '../graphics/brand';
 import { COLORS, monoFont } from '../graphics/palette';
+import { drawAgentLogo } from './agent-logos';
 import { TAU } from './engine/math';
 
 export interface AgentProfile {
@@ -18,7 +19,8 @@ export const AGENTS: readonly AgentProfile[] = [
   { id: 'copilot', name: 'COPILOT', color: '#EC4899' },
 ];
 
-// Dot-matrix silhouettes: the 37 Air wordmark dots re-form into these at takeoff (29 + 8).
+// Dot-matrix targets: the 37 Air wordmark dots re-form into these at takeoff
+// (29 for the lead craft + 8 forming the ring of Junie's badge).
 const CRAFT_PATTERN = [
   '...#...',
   '..###..',
@@ -29,10 +31,9 @@ const CRAFT_PATTERN = [
   '.#####.',
   '.#...#.',
 ];
-const WINGMAN_PATTERN = ['..#..', '.###.', '##.##'];
 
 export const CRAFT_DOT_COUNT = countDots(CRAFT_PATTERN);
-export const WINGMAN_DOT_COUNT = countDots(WINGMAN_PATTERN);
+export const WINGMAN_DOT_COUNT = 8;
 
 function countDots(pattern: readonly string[]): number {
   return pattern.join('').split('').filter((c) => c === '#').length;
@@ -64,8 +65,13 @@ export function craftDotTargets(cx: number, cy: number, pitch = 9.5) {
   return patternPoints(CRAFT_PATTERN, cx, cy, pitch);
 }
 
+/** Ring of dots around the wingman badge (radius matches the badge of a 34 px wingman). */
 export function wingmanDotTargets(cx: number, cy: number, pitch = 8) {
-  return patternPoints(WINGMAN_PATTERN, cx, cy, pitch);
+  const radius = pitch * 1.85;
+  return Array.from({ length: WINGMAN_DOT_COUNT }, (_, i) => {
+    const a = -Math.PI / 2 + (i / WINGMAN_DOT_COUNT) * TAU;
+    return { x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius };
+  });
 }
 
 /** Near-black geometric lead craft pointing up, with the airline's accent colour. */
@@ -134,7 +140,7 @@ export function drawLeadCraft(
   ctx.restore();
 }
 
-/** Small agent drone in its colour, with a mini name badge underneath. */
+/** Small agent drone: the agent's logo on a dark badge with stub wings, and its name underneath. */
 export function drawWingman(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -144,27 +150,60 @@ export function drawWingman(
   options: { alpha?: number; label?: boolean; tilt?: number } = {},
 ): void {
   const s = size / 2;
+  const r = s * 0.88;
   ctx.save();
   ctx.translate(x, y);
   ctx.globalAlpha = options.alpha ?? 1;
+
+  // Wings and engine glow tilt with the craft; the badge stays upright so the logo reads.
+  ctx.save();
   ctx.rotate(options.tilt ?? 0);
+  const glow = ctx.createRadialGradient(0, r * 0.9, 0, 0, r * 0.9, s * 0.95);
+  glow.addColorStop(0, withAlpha(agent.color, 0.75));
+  glow.addColorStop(1, withAlpha(agent.color, 0));
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.ellipse(0, r * 1.05, s * 0.5, s * 0.95, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = withAlpha('#FFFFFF', 0.85);
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.16, r * 0.85);
+  ctx.lineTo(0, r * 1.45);
+  ctx.lineTo(s * 0.16, r * 0.85);
+  ctx.closePath();
+  ctx.fill();
+
   ctx.fillStyle = shadeColor(agent.color, -0.45);
   ctx.beginPath();
-  ctx.moveTo(0, -s);
-  ctx.lineTo(s, s * 0.7);
-  ctx.lineTo(0, s * 0.35);
-  ctx.lineTo(-s, s * 0.7);
+  ctx.moveTo(-s * 0.35, -s * 0.15);
+  ctx.lineTo(-s * 1.22, s * 0.62);
+  ctx.lineTo(-s * 1.1, s * 0.74);
+  ctx.lineTo(0, s * 0.45);
+  ctx.lineTo(s * 1.1, s * 0.74);
+  ctx.lineTo(s * 1.22, s * 0.62);
+  ctx.lineTo(s * 0.35, -s * 0.15);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = agent.color;
+  ctx.fillRect(-s * 1.22, s * 0.56, s * 0.22, s * 0.12);
+  ctx.fillRect(s, s * 0.56, s * 0.22, s * 0.12);
+  ctx.restore();
+
+  ctx.fillStyle = COLORS.ink;
   ctx.beginPath();
-  ctx.moveTo(0, -s * 0.7);
-  ctx.lineTo(s * 0.66, s * 0.5);
-  ctx.lineTo(0, s * 0.22);
-  ctx.lineTo(-s * 0.66, s * 0.5);
-  ctx.closePath();
+  ctx.arc(0, 0, r, 0, TAU);
   ctx.fill();
-  ctx.rotate(-(options.tilt ?? 0));
+  ctx.strokeStyle = agent.color;
+  ctx.lineWidth = Math.max(2, s * 0.15);
+  ctx.stroke();
+  if (!drawAgentLogo(ctx, agent.id, 0, 0, r * 1.34)) {
+    ctx.fillStyle = agent.color;
+    ctx.font = monoFont(Math.round(r), 800);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(agent.name.charAt(0), 0, 1);
+  }
+
   if (options.label !== false) {
     ctx.font = monoFont(10, 800);
     ctx.textAlign = 'center';

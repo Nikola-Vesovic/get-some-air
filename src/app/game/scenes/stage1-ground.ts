@@ -36,7 +36,17 @@ const TL = CONFIG.timeline;
 /** Depth of the dark corridor end before the exit doors come into view. */
 const CORRIDOR_END = 80;
 
-type ObstacleKind = keyof typeof S1.unlockAt;
+const TUT = S1.tutorial;
+
+type ObstacleKind =
+  | 'bug'
+  | 'tests'
+  | 'merge'
+  | 'legacy'
+  | 'null'
+  | 'spaghetti'
+  | 'boilerplate'
+  | 'meeting';
 type Verb = 'tap' | 'swipe' | 'jump';
 
 interface KindSpec {
@@ -53,7 +63,7 @@ interface KindSpec {
 /** The old way of working, one obstacle at a time. Stage 2 reuses these names for its epics. */
 const KINDS: Record<ObstacleKind, KindSpec> = {
   bug: { sign: ['BUG'], verb: 'tap', hp: 1, jumpable: true, lanes: 1, height: 70 },
-  legacy: { sign: ['LEGACY', 'CODE'], verb: 'tap', hp: 2, jumpable: false, lanes: 1, height: 150 },
+  legacy: { sign: ['LEGACY', 'CODE'], verb: 'swipe', hp: 0, jumpable: false, lanes: 1, height: 150 },
   merge: { sign: ['MERGE', 'CONFLICT'], verb: 'swipe', hp: 0, jumpable: false, lanes: 2, height: 225 },
   boilerplate: { sign: ['BOILER-', 'PLATE'], verb: 'tap', hp: 2, jumpable: true, lanes: 1, height: 72 },
   null: { sign: ['NULL'], verb: 'jump', hp: 0, jumpable: true, lanes: 1, height: 12 },
@@ -62,13 +72,49 @@ const KINDS: Record<ObstacleKind, KindSpec> = {
   spaghetti: { sign: ['SPAGHETTI', 'CODE'], verb: 'jump', hp: 0, jumpable: true, lanes: 2, height: 40 },
 };
 
-const ORDER = (Object.keys(S1.unlockAt) as ObstacleKind[]).sort(
-  (a, b) => S1.unlockAt[a] - S1.unlockAt[b],
-);
+const ALL_KINDS = Object.keys(KINDS) as ObstacleKind[];
+/** Kinds the tutorial doesn't teach show up first in the mixed part, straight down your lane. */
+const LATE_KINDS: readonly ObstacleKind[] = ['boilerplate', 'meeting'];
+
+interface TutorialStep {
+  verb: Verb;
+  kinds: readonly [ObstacleKind, ObstacleKind];
+  title: string;
+  what: string;
+  why: string;
+}
+
+/** One lesson per action, each followed by two slow practice obstacles. Meetings are never taught. */
+const TUTORIAL: readonly TutorialStep[] = [
+  {
+    verb: 'tap',
+    kinds: ['bug', 'tests'],
+    title: 'TAP = SMASH',
+    what: 'BUGS + MANUAL TESTS',
+    why: '+100 POINTS PER SMASH!',
+  },
+  {
+    verb: 'swipe',
+    kinds: ['merge', 'legacy'],
+    title: 'SWIPE ← → = DODGE',
+    what: 'MERGE CONFLICTS + LEGACY CODE',
+    why: 'TOO BIG TO SMASH. CHANGE LANES!',
+  },
+  {
+    verb: 'jump',
+    kinds: ['null', 'spaghetti'],
+    title: 'SWIPE ↑ = JUMP',
+    what: 'NULLS + SPAGHETTI CODE',
+    why: 'JUMP RIGHT OVER THEM!',
+  },
+];
+/** When everything comes together and the speed starts climbing. */
+const MIX_START = TUT.start + TUTORIAL.length * TUT.stepSeconds;
+const MIX_BANNER_SECONDS = 1.6;
 
 /** Sign colour = what to do: amber tap, red swipe, blue jump. */
 const VERB_COLOR: Record<Verb, string> = { tap: RETRO.amber, swipe: RETRO.red, jump: '#4F8FD1' };
-const HINTS: Record<Verb, string> = { tap: 'TAP TO SMASH!', swipe: 'SWIPE ← →', jump: 'SWIPE ↑ JUMP' };
+const HINTS: Record<Verb, string> = { tap: 'TAP TO SMASH!', swipe: 'SWIPE ← → DODGE', jump: 'SWIPE ↑ JUMP' };
 const DEBRIS: Record<ObstacleKind, readonly string[]> = {
   bug: ['#2E1C12', '#7A4A28', '#9BC45A'],
   legacy: ['#B07A45', '#7C522B', '#4A3221'],
@@ -87,6 +133,9 @@ interface Obstacle {
   kind: ObstacleKind;
   lanes: number[];
   z: number;
+  spawnZ: number;
+  /** A practice obstacle: comes slowly and gets an on-floor hint. */
+  tutorial: boolean;
   hp: number;
   flash: number;
   resolved: boolean;
@@ -130,9 +179,10 @@ interface PlacedSign {
 }
 
 /**
- * 0–27 s, "the old way": an 80s office drawn in real low-resolution pixels. A coffee-carrying
+ * 0–32 s, "the old way": an 80s office drawn in real low-resolution pixels. A coffee-carrying
  * developer runs from a giant bug, handling every obstacle by hand, until the exit doors with
- * the Air sign open onto the takeoff.
+ * the Air sign open onto the takeoff. It opens with a short tutorial (smash, dodge, jump), then
+ * mixes everything at a rising speed.
  */
 export class Stage1Ground implements Scene {
   readonly id = 'ground';
@@ -155,7 +205,8 @@ export class Stage1Ground implements Scene {
   private bits: Bit[] = [];
   private popups: Popup[] = [];
   private distance = 0;
-  private speed: number = S1.speedStart;
+  private baseSpeed: number = TUT.speed;
+  private speed: number = TUT.speed;
   private lane = 1;
   private laneX = 0;
   private jumpTime = -1;
@@ -166,12 +217,11 @@ export class Stage1Ground implements Scene {
   private coffeeGone = 0;
   private runPhase = 0;
   private pressure = 0.2;
-  private nextEvent: number = S1.firstObstacleAt;
+  private nextEvent: number = MIX_START + 0.5;
+  private tutorialSpawned = 0;
   private wave = 0;
   private lastKind: ObstacleKind | null = null;
   private readonly introduced = new Set<ObstacleKind>();
-  private readonly hinted = new Set<Verb>();
-  private hint: Obstacle | null = null;
   private typed = 0;
   private runwayStarted = false;
   private tookOff = false;
@@ -234,7 +284,10 @@ export class Stage1Ground implements Scene {
     session.elapsed += dt;
     const t = session.elapsed;
 
-    this.speed = lerp(S1.speedStart, S1.speedEnd, invLerp(0, TL.runwayStart, t));
+    const targetSpeed =
+      t < MIX_START ? TUT.speed : lerp(S1.speedStart, S1.speedEnd, invLerp(MIX_START, TL.runwayStart, t));
+    this.baseSpeed = approach(this.baseSpeed, targetSpeed, 3, dt);
+    this.speed = this.baseSpeed;
     if (this.runway) {
       this.speed *= 1 + invLerp(TL.runwayStart, TL.takeoffAt, t) * 0.9;
       this.lane = 1;
@@ -273,25 +326,17 @@ export class Stage1Ground implements Scene {
       if (!o.resolved && o.z <= 0) {
         this.resolve(o);
       }
-      const verb = KINDS[o.kind].verb;
-      if (!this.hinted.has(verb) && !o.resolved && o.z < 36) {
-        this.hinted.add(verb);
-        this.hint = o;
-      }
     }
     this.obstacles = this.obstacles.filter((o) => o.z > -4 && o.hp > 0);
-    if (this.hint && (this.hint.resolved || this.hint.hp <= 0)) {
-      this.hint = null;
-    }
     this.updateBits(dt);
     this.popups = this.popups.filter((p) => (p.life -= dt) > 0);
 
-    const base = this.runway ? 0.95 : lerp(0.2, 0.55, invLerp(4, TL.runwayStart, t));
+    const base = this.runway ? 0.95 : lerp(0.2, 0.55, invLerp(MIX_START, TL.runwayStart, t));
     this.pressure =
       this.pressure > base
         ? approach(this.pressure, base, 0.5, dt)
         : approach(this.pressure, base, 2.5, dt);
-    this.game.audio.setIntensity(invLerp(4, 24, t));
+    this.game.audio.setIntensity(invLerp(S1.titleUntil, TL.runwayStart, t));
 
     if (!this.kodee.started && t >= S1.kodeeAt) {
       this.kodee.start(this.lane === 2 ? -1 : 1);
@@ -305,13 +350,16 @@ export class Stage1Ground implements Scene {
   }
 
   private spawn(t: number): void {
+    if (t < MIX_START) {
+      this.spawnTutorial(t);
+      return;
+    }
     if (t < this.nextEvent || t >= S1.spawnStopAt) {
       return;
     }
-    const unlocked = ORDER.filter((kind) => S1.unlockAt[kind] <= t);
-    const fresh = unlocked.find((kind) => !this.introduced.has(kind));
-    const pool = unlocked.filter((kind) => kind !== this.lastKind);
-    const kind = fresh ?? (pool.length > 0 ? pick(pool) : unlocked[0]);
+    const fresh = LATE_KINDS.find((kind) => !this.introduced.has(kind));
+    const pool = ALL_KINDS.filter((kind) => kind !== this.lastKind);
+    const kind = fresh ?? pick(pool);
     const spec = KINDS[kind];
     this.introduced.add(kind);
     this.lastKind = kind;
@@ -319,33 +367,60 @@ export class Stage1Ground implements Scene {
 
     // A newly introduced obstacle always comes down the player's lane, so it gets noticed.
     const lane = fresh ? this.lane : randInt(0, 2);
-    const lanes =
-      spec.lanes === 1
-        ? [lane]
-        : lane === 0
-          ? [0, 1]
-          : lane === 2
-            ? [1, 2]
-            : Math.random() < 0.5
-              ? [0, 1]
-              : [1, 2];
-    this.addObstacle(kind, lanes);
-    if (!fresh && spec.lanes === 1 && t >= S1.pairFrom && Math.random() < S1.pairChance) {
-      const partners = unlocked.filter(
+    this.addObstacle(kind, this.lanesFor(kind, lane), S1.spawnZ, false);
+    if (!fresh && spec.lanes === 1 && t >= MIX_START + S1.pairAfter && Math.random() < S1.pairChance) {
+      const partners = ALL_KINDS.filter(
         (k) => KINDS[k].lanes === 1 && (KINDS[k].hp > 0 || KINDS[k].jumpable),
       );
       const other = pick([0, 1, 2].filter((l) => l !== lane));
-      this.addObstacle(pick(partners), [other]);
+      this.addObstacle(pick(partners), [other], S1.spawnZ, false);
     }
-    const gap = lerp(S1.gapStart, S1.gapEnd, invLerp(0, S1.spawnStopAt, t)) * rand(0.88, 1.12);
+    const gap = lerp(S1.gapStart, S1.gapEnd, invLerp(MIX_START, S1.spawnStopAt, t)) * rand(0.88, 1.12);
     this.nextEvent = t + gap + (spec.verb === 'swipe' ? 0.2 : 0);
   }
 
-  private addObstacle(kind: ObstacleKind, lanes: number[]): void {
+  /** Two practice obstacles per lesson, one after the other, always down the player's lane. */
+  private spawnTutorial(t: number): void {
+    while (this.tutorialSpawned < TUTORIAL.length * 2) {
+      const step = Math.floor(this.tutorialSpawned / 2);
+      const second = this.tutorialSpawned % 2 === 1;
+      const at = TUT.start + step * TUT.stepSeconds + (second ? TUT.secondAt : TUT.firstAt);
+      if (t < at) {
+        return;
+      }
+      this.tutorialSpawned++;
+      const kind = TUTORIAL[step].kinds[second ? 1 : 0];
+      this.introduced.add(kind);
+      this.lastKind = kind;
+      // Skipped ahead (debug): don't dump several practice obstacles at once.
+      if (t - at < 0.5) {
+        this.wave++;
+        this.addObstacle(kind, this.lanesFor(kind, this.lane), TUT.spawnZ, true);
+      }
+    }
+  }
+
+  /** A two-lane obstacle always covers the given lane plus a neighbour. */
+  private lanesFor(kind: ObstacleKind, lane: number): number[] {
+    if (KINDS[kind].lanes === 1) {
+      return [lane];
+    }
+    if (lane === 0) {
+      return [0, 1];
+    }
+    if (lane === 2) {
+      return [1, 2];
+    }
+    return Math.random() < 0.5 ? [0, 1] : [1, 2];
+  }
+
+  private addObstacle(kind: ObstacleKind, lanes: number[], z: number, tutorial: boolean): void {
     this.obstacles.push({
       kind,
       lanes,
-      z: S1.spawnZ,
+      z,
+      spawnZ: z,
+      tutorial,
       hp: Math.max(1, KINDS[kind].hp),
       flash: 0,
       resolved: false,
@@ -565,8 +640,33 @@ export class Stage1Ground implements Scene {
     this.game.goTo(new TakeoffScene(this.game, this.session, snapshot, dots, impact, this.baseY));
   }
 
+  /** The lesson currently running (null outside the tutorial). */
+  private tutorialStep(t: number): number | null {
+    if (t < TUT.start || t >= MIX_START) {
+      return null;
+    }
+    return Math.floor((t - TUT.start) / TUT.stepSeconds);
+  }
+
+  private phase(t: number): string {
+    if (t < S1.introSeconds) {
+      return 'boot';
+    }
+    if (t < TUT.start) {
+      return 'title';
+    }
+    const step = this.tutorialStep(t);
+    if (step !== null) {
+      return `tutorial-${TUTORIAL[step].verb}`;
+    }
+    return this.runway ? 'runway' : 'mixed';
+  }
+
   debugState(): Record<string, unknown> {
+    const t = this.session.elapsed;
     return {
+      phase: this.phase(t),
+      speed: Math.round(this.speed * 10) / 10,
       lane: this.lane,
       kodee: this.kodee.active,
       obstacles: this.obstacles
@@ -585,6 +685,7 @@ export class Stage1Ground implements Scene {
     this.renderSigns(ctx, frame);
     this.renderPopups(ctx);
     this.kodee.render(ctx, this.game.view);
+    this.renderTutorial(ctx);
     this.renderHud(ctx);
     this.renderIntro(ctx);
   }
@@ -715,7 +816,7 @@ export class Stage1Ground implements Scene {
     const { width } = this.game.view;
     const placed: PlacedSign[] = [];
     for (const o of this.obstacles) {
-      if (o.resolved || o.z < 1.3 || o.z > S1.spawnZ || o.z > frame.zEnd) {
+      if (o.resolved || o.z < 1.3 || o.z > o.spawnZ || o.z > frame.zEnd) {
         continue;
       }
       const spec = KINDS[o.kind];
@@ -735,7 +836,9 @@ export class Stage1Ground implements Scene {
         cell,
         w: lineW + cell * 4,
         h: cell * (5.5 + lines * 7 + (lines - 1) * 2),
-        alpha: clamp(invLerp(S1.spawnZ - 4, S1.spawnZ - 12, o.z), 0, 1) * clamp(invLerp(1.3, 2.6, o.z), 0, 1),
+        alpha:
+          clamp(o.tutorial ? invLerp(o.spawnZ, o.spawnZ - 2.5, o.z) : invLerp(o.spawnZ - 4, o.spawnZ - 12, o.z), 0, 1) *
+          clamp(invLerp(1.3, 2.6, o.z), 0, 1),
       });
     }
     // Two signs of the same wave sit side by side: push them apart so both stay readable.
@@ -774,13 +877,14 @@ export class Stage1Ground implements Scene {
     for (const sign of [...byDistance].reverse()) {
       this.drawSign(ctx, sign);
     }
-    const hinted = placed.find((sign) => sign.obstacle === this.hint);
-    if (hinted) {
-      this.drawHint(ctx, hinted);
+    for (const sign of placed) {
+      if (sign.obstacle.tutorial) {
+        this.drawHint(ctx, sign);
+      }
     }
   }
 
-  /** First time an action is needed, a blinking hint sits on the floor in front of the obstacle. */
+  /** Practice obstacles get a blinking hint on the floor in front of them. */
   private drawHint(ctx: CanvasRenderingContext2D, sign: PlacedSign): void {
     const { width } = this.game.view;
     const verb = sign.spec.verb;
@@ -871,6 +975,89 @@ export class Stage1Ground implements Scene {
     });
   }
 
+  /** The lesson card over the empty corridor, then the "all together" banner. */
+  private renderTutorial(ctx: CanvasRenderingContext2D): void {
+    const t = this.session.elapsed;
+    const step = this.tutorialStep(t);
+    if (step !== null) {
+      const local = t - (TUT.start + step * TUT.stepSeconds);
+      const alpha =
+        clamp(invLerp(0, 0.2, local), 0, 1) * (1 - clamp(invLerp(TUT.cardSeconds - 0.3, TUT.cardSeconds, local), 0, 1));
+      if (alpha > 0) {
+        this.drawLesson(ctx, TUTORIAL[step], step, local, alpha);
+      }
+      return;
+    }
+    const sinceMix = t - MIX_START;
+    if (sinceMix >= 0 && sinceMix < MIX_BANNER_SECONDS) {
+      const { width, height } = this.game.view;
+      const alpha = clamp(invLerp(0, 0.15, sinceMix), 0, 1) * (1 - clamp(invLerp(MIX_BANNER_SECONDS - 0.3, MIX_BANNER_SECONDS, sinceMix), 0, 1));
+      const pop = easeOutBack(clamp(sinceMix / 0.3, 0, 1));
+      const cy = height * 0.42;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = 'rgba(30, 25, 20, 0.88)';
+      ctx.fillRect(0, cy - 26, width, 104);
+      drawPixelText(ctx, 'ALL TOGETHER!', width / 2, cy - 4, 5.6 * pop, RETRO.amber, { align: 'center', shadow: RETRO.ink });
+      drawPixelText(ctx, 'FASTER AND FASTER...', width / 2, cy + 50, 2.6, RETRO.cream, { align: 'center' });
+      ctx.restore();
+    }
+  }
+
+  private drawLesson(ctx: CanvasRenderingContext2D, lesson: TutorialStep, index: number, local: number, alpha: number): void {
+    const { width, height } = this.game.view;
+    const color = VERB_COLOR[lesson.verb];
+    const w = width - 28;
+    const h = 300;
+    const left = 14;
+    const top = height * 0.36 - h / 2;
+    const pop = easeOutBack(clamp(local / 0.3, 0, 1));
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(width / 2, top + h / 2);
+    ctx.scale(0.85 + 0.15 * pop, 0.85 + 0.15 * pop);
+    ctx.translate(-width / 2, -(top + h / 2));
+    ctx.fillStyle = color;
+    ctx.fillRect(left - 5, top - 5, w + 10, h + 10);
+    ctx.fillStyle = 'rgba(30, 25, 20, 0.96)';
+    ctx.fillRect(left, top, w, h);
+    const cx = width / 2;
+    drawPixelText(ctx, `LESSON ${index + 1}/${TUTORIAL.length}`, cx, top + 18, 2.2, RETRO.creamShade, { align: 'center' });
+    drawPixelText(ctx, lesson.title, cx, top + 52, 4.4, color, { align: 'center', shadow: RETRO.ink });
+    drawPixelText(ctx, lesson.what, cx, top + 112, 2.4, RETRO.cream, { align: 'center' });
+    drawPixelText(ctx, lesson.why, cx, top + 146, lesson.verb === 'tap' ? 3 : 2.4, lesson.verb === 'tap' ? RETRO.amber : RETRO.cream, {
+      align: 'center',
+    });
+    this.drawGesture(ctx, lesson.verb, cx, top + 238, local, color);
+    ctx.restore();
+  }
+
+  /** A little finger showing the gesture: a tap pulse, a side-to-side swipe or an upward flick. */
+  private drawGesture(ctx: CanvasRenderingContext2D, verb: Verb, cx: number, cy: number, local: number, color: string): void {
+    const cycle = (local * 1.4) % 1;
+    let x = cx;
+    let y = cy;
+    if (verb === 'swipe') {
+      x = cx + Math.sin(local * Math.PI * 1.6) * 90;
+      drawPixelText(ctx, '←', cx - 140, cy - 10, 4, color, { align: 'center' });
+      drawPixelText(ctx, '→', cx + 140, cy - 10, 4, color, { align: 'center' });
+    } else if (verb === 'jump') {
+      y = cy + 26 - easeInOutCubic(cycle) * 60;
+      drawPixelText(ctx, '↑', cx + 70, cy - 30, 4, color, { align: 'center' });
+    } else {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.globalAlpha *= 1 - cycle;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(cx - 14 - cycle * 30, cy - 14 - cycle * 30, 28 + cycle * 60, 28 + cycle * 60);
+      ctx.restore();
+    }
+    ctx.fillStyle = RETRO.ink;
+    ctx.fillRect(x - 15, y - 15, 30, 30);
+    ctx.fillStyle = RETRO.cream;
+    ctx.fillRect(x - 11, y - 11, 22, 22);
+  }
+
   private renderIntro(ctx: CanvasRenderingContext2D): void {
     const t = this.session.elapsed;
     const { width, height } = this.game.view;
@@ -879,7 +1066,7 @@ export class Stage1Ground implements Scene {
     }
     const alpha =
       clamp(invLerp(S1.introSeconds, S1.introSeconds + 0.25, t), 0, 1) *
-      (1 - clamp(invLerp(S1.introSeconds + 2.2, S1.introSeconds + 2.6, t), 0, 1));
+      (1 - clamp(invLerp(S1.titleUntil - 0.4, S1.titleUntil, t), 0, 1));
     if (alpha <= 0) {
       return;
     }

@@ -4,28 +4,35 @@ A booth game of up to 100 seconds for JetBrains career-fair stands. Visitors sca
 booth monitor and play on their own phones, in portrait. One developer lives through two eras of
 software development:
 
-1. **The old way (0–24.5 s):** after a 2-second "READY. / RUN" home-computer boot screen, an 80s office drawn in real 8-bit pixels. A funny developer
+1. **The old way (0–30 s):** after a 2-second "READY. / RUN" home-computer boot screen, an 80s office drawn in real 8-bit pixels. A funny developer
    (glasses, mustache, sweater vest, coffee mug) runs from a giant bug and handles every
    obstacle by hand.
-   - Every obstacle carries a big sign naming a real developer problem: BUG, LEGACY CODE,
-     MERGE CONFLICT, BOILERPLATE, NULL, MANUAL TESTS, MEETING, SPAGHETTI CODE.
+   - Every obstacle carries a sign naming a real developer problem: BUG, MANUAL TESTS,
+     MERGE CONFLICT, LEGACY CODE, NULL, SPAGHETTI CODE, BOILERPLATE, MEETING.
    - The sign's colour tells you what to do: amber = tap, red = swipe, blue = jump.
+   - **Tutorial (5.6–22.4 s):** three lessons: tap to smash (bugs and manual tests, for
+     points), swipe to dodge (merge conflicts and legacy code), swipe up to jump (nulls and
+     spaghetti code). Each lesson shows its card over empty lanes, then sends two slow practice
+     obstacles. Meetings are never explained.
+   - **All together (22.4–29 s):** everything mixed, faster and faster.
    - Every hit spills his coffee; the Flight Log counts the cups.
-   - Around 12 s, Kodee leans in from the side: *"THAT'S THE DRIVE TO DEVELOP!"*
-2. **The remaster (24.5–30 s):** the corridor ends at exit doors under an amber dot-matrix
+   - Around 25 s, Kodee leans in from the side: *"THAT'S THE DRIVE TO DEVELOP!"*
+   - Every obstacle and how to beat it: [docs/OBSTACLES.md](docs/OBSTACLES.md).
+2. **The remaster (30–35.5 s):** the corridor ends at exit doors under an amber dot-matrix
    Air sign.
    - The 8-bit office shatters into pixel tiles.
    - The sign's LED dots fly up and lock into a giant AIR logo, with a flash, light rays and
      shockwaves.
    - The sky sharpens from chunky pixels into HD and the music switches to the modern version.
    - The logo's dots stream down into your jet plus Junie: *"WE'RE UP IN THE AIR NOW!"*
-3. **The new era, with Air (30–100 s):**
+3. **The new era, with Air (35.5–100 s):**
    - Fly a squadron of agents; Claude, Codex and Copilot join as pickups.
-   - Review their changes: approve or revert at each gate.
-   - Tap epics to delegate them. The first ones are the same LEGACY CODE and MANUAL TESTS you
+   - Code reviews take over the screen one at a time: everything else clears, the lanes light
+     up green (approve) or red (revert), and you read the change and fly into the right colour.
+   - Tap directly on epics to delegate them. The first ones are the same LEGACY CODE and MANUAL TESTS you
      fought by hand.
    - Keep Production Stability above zero, then ship the release.
-   - Around 65 s, Kodee cheers from a corner: *"GET SOME AIR!"*
+   - Around 63 s, Kodee cheers from a corner: *"GET SOME AIR!"*
    - The same developer is now the pilot (portrait in the HUD), and his coffee finally stays
      in the mug.
 
@@ -121,7 +128,7 @@ To override the QR target without restarting, open `/tv?url=https://…`.
 | Stage | Touch | Keyboard |
 | --- | --- | --- |
 | Ground | Swipe ← → to change lane, swipe ↑ to jump, tap to smash | Arrows / WASD, Space |
-| Air | Drag to steer through the approve/revert gates, tap an epic to delegate it | Arrows / A D, E or Space |
+| Air | Drag to steer into a green (approve) or red (revert) lane at reviews, tap directly on an epic to delegate it | Arrows / A D, E or Space |
 | Any time | Pause button (top right); while paused, tap anywhere to continue | Escape |
 
 Pausing freezes the game without dimming or blurring it, so players can study the screen. While
@@ -168,6 +175,7 @@ npm run typecheck    # app + server TypeScript
 ## Project layout
 
 ```
+docs/OBSTACLES.md    every obstacle in both stages and how to beat it
 shared/              protocol types + validators, IDE airlines, Air wordmark dot geometry
 server/              Express + ws: scores API, leaderboard persistence, live TV events, static hosting
 src/app/game/        canvas engine, scenes (ground, takeoff, air), procedural audio, haptics, network
@@ -200,6 +208,11 @@ This is a hackathon prototype and not an official JetBrains product. Before show
 - **Third-party agent names:** wingmen are labelled Junie, Claude, Codex and Copilot. Air does
   run GitHub Copilot, Claude and Codex agents, but the names still need brand approval, or
   should be renamed in `src/app/game/craft.ts`.
+- **Agent logos:** the wingman badges show the Junie, Claude, OpenAI (for Codex) and GitHub
+  Copilot marks (`src/app/game/agent-logos.ts`). They are trademarks of their owners, used only
+  to identify the agents Air supports. Claude, Copilot and OpenAI paths are from simple-icons
+  (CC0); Junie is the official mark from `junie-agent/junie-assets`. OpenAI was removed from
+  simple-icons v16 pending brand permission, so confirm it before showing the game publicly.
 - **Product claims:** the game describes Air as running agents in parallel, delegating work to
   them and reviewing their changes. Re-check the copy against current Air documentation.
   - The parallel-agent stat says **"WORKSPACES"**, after Air's own wording ("parallel

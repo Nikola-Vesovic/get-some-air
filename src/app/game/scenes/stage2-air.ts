@@ -4,6 +4,7 @@ import { drawDotText, formatScore, measureDotText } from '../../graphics/dot-fon
 import { COLORS, monoFont } from '../../graphics/palette';
 import { HAPTICS, vibrate } from '../audio/haptics';
 import { CONFIG, HazardKind } from '../config';
+import { drawAgentLogo } from '../agent-logos';
 import { AGENTS, AgentProfile, drawLeadCraft, drawWingman } from '../craft';
 import { Callouts } from '../engine/callouts';
 import { Gesture, KeyAction } from '../engine/input';
@@ -63,16 +64,23 @@ interface Hazard {
   dead: boolean;
 }
 
-interface Gate {
-  y: number;
-  approveLeft: boolean;
+type LaneColor = 'green' | 'red';
+
+/**
+ * A code review takes over the screen on its own: lanes light up green (approve) or red (revert),
+ * then the review line sweeps down to the squadron and the lead's lane decides.
+ */
+interface Review {
+  phase: 'warn' | 'sweep' | 'clear';
+  /** Seconds spent in the current phase. */
+  time: number;
+  lanes: LaneColor[];
   text: string;
   risky: boolean;
-  resolved: boolean;
-  chosen: 'left' | 'right' | null;
-  verdict: string;
-  verdictColor: string;
+  lineY: number;
+  chosenLane: number | null;
   fx: number;
+  first: boolean;
 }
 
 interface Epic {
@@ -173,12 +181,23 @@ const EPIC_LABELS = [
   'BIG MIGRATION',
   'FLAKY TESTS',
 ];
+// Reviews announce themselves (see renderReviewOverlay), so the act banners skip them and wait
+// while one is running.
 const ACT_BANNERS: Array<[number, string]> = [
-  [30.5, 'SQUADRON ONLINE'],
-  [37.5, '✓ ↺  REVIEW GATES'],
-  [47.5, 'TAP EPICS · DELEGATE'],
-  [61.5, 'PEAK TRAFFIC'],
+  [TL.stage2Start + 0.5, 'SQUADRON ONLINE'],
+  [S2.epics.firstAt - 0.5, 'TAP EPICS · DELEGATE'],
+  [S2.peakTrafficAt, 'PEAK TRAFFIC'],
 ];
+const BANNER_SECONDS = 2.2;
+const REVIEW_CLEAR_SECONDS = 0.6;
+const REVIEW_SECONDS = S2.reviews.warnSeconds + S2.reviews.travelSeconds + REVIEW_CLEAR_SECONDS;
+/** A review never starts this close to the deploy sprint. */
+const REVIEW_LAST_START = TL.sprintStart - 6;
+/** Epics are kept this far ahead of a review, so they are usually delegated before it starts. */
+const EPIC_REVIEW_CLEARANCE = 5;
+/** Extra room around an epic's drawn box that still counts as tapping it. */
+const EPIC_TAP_MARGIN = 22;
+const LANE_COLORS: Record<LaneColor, string> = { green: COLORS.emerald, red: COLORS.red };
 
 /** 30 s → up to 100 s: squadron command in bright daylight. */
 export class Stage2Air implements Scene {
@@ -190,14 +209,14 @@ export class Stage2Air implements Scene {
   private wingmen: Wingman[] = [];
   private bolts: Bolt[] = [];
   private hazards: Hazard[] = [];
-  private gates: Gate[] = [];
+  private review: Review | null = null;
   private epics: Epic[] = [];
   private pickups: Pickup[] = [];
   private shockwaves: Shockwave[] = [];
   private banner: Banner | null = null;
-  private readonly gateTimes: number[] = [];
+  private readonly reviewTimes: number[] = [...S2.reviews.at];
   private readonly epicTimes: number[] = [];
-  private gatePinged = -1;
+  private reviewsStarted = 0;
   private nextWave: number = TL.stage2Start + 0.8;
   private nextCore: number = S2.cores.from;
   private podIndex = 0;
@@ -237,12 +256,18 @@ export class Stage2Air implements Scene {
     this.airline = getAirline(session.pilot.airline);
     this.lead = { x: start.x, y: start.y, targetX: start.x, tilt: 0, trail: [] };
     this.addWingman(AGENTS[0], laneCenter(nearestLane(start.x) - 1), start.y + 36, false);
-    for (let t = S2.gates.firstAt; t < TL.sprintStart - 7; t += rand(S2.gates.everyMin, S2.gates.everyMax)) {
-      this.gateTimes.push(t);
-    }
-    for (let t = S2.epics.firstAt; t < TL.sprintStart - 6; t += S2.epics.every) {
-      const clash = this.gateTimes.find((g) => t >= g - 0.5 && t < g + 2.2);
-      this.epicTimes.push(clash !== undefined ? clash + 2.2 : t);
+    // Epics are pushed past any review they would run into (or that would start right after them).
+    let t = S2.epics.firstAt;
+    while (t < TL.sprintStart - 6) {
+      const clash = this.reviewTimes.find(
+        (r) => t > r - EPIC_REVIEW_CLEARANCE && t < r + REVIEW_SECONDS + 0.5,
+      );
+      if (clash !== undefined) {
+        t = clash + REVIEW_SECONDS + 0.5;
+        continue;
+      }
+      this.epicTimes.push(t);
+      t += S2.epics.every;
     }
   }
 
@@ -292,7 +317,7 @@ export class Stage2Air implements Scene {
     this.updateFormation(dt);
     this.updateFiring(dt);
     this.updateHazards(dt, scroll);
-    this.updateGates(dt);
+    this.updateReview(dt);
     this.updateEpics(dt);
     this.updatePickups(dt, scroll);
     this.updateShockwaves(dt);
@@ -324,7 +349,7 @@ export class Stage2Air implements Scene {
     if (this.kodee.started || t < S2.kodeeAt || t > TL.sprintStart - 4) {
       return;
     }
-    if (this.gates.some((g) => !g.resolved)) {
+    if (this.reviewActive()) {
       return;
     }
     this.kodee.start(this.lead.x < this.game.view.width / 2 ? 1 : -1);
@@ -332,21 +357,42 @@ export class Stage2Air implements Scene {
     this.nextWave = Math.min(this.nextWave, t);
   }
 
+  private reviewActive(): boolean {
+    return this.review !== null && this.review.phase !== 'clear';
+  }
+
+  /** Something the player is still dealing with: a review waits until these are gone. */
+  private reviewBlocked(): boolean {
+    return (
+      this.epics.some((e) => !e.dead && !e.passed) ||
+      this.pickups.some((p) => p.kind === 'pod' && !p.dead && p.y < this.lead.y + 40)
+    );
+  }
+
   private schedule(t: number): void {
-    if (this.bannerIndex < ACT_BANNERS.length && t >= ACT_BANNERS[this.bannerIndex][0]) {
+    const nextReview = this.reviewTimes[0];
+    if (!this.review && nextReview !== undefined && t >= nextReview) {
+      if (t >= REVIEW_LAST_START) {
+        this.reviewTimes.length = 0;
+      } else if (!this.reviewBlocked()) {
+        this.reviewTimes.shift();
+        this.startReview();
+      }
+    }
+    // Due (possibly deferred) or running: nothing new spawns, so the review can start and stay alone.
+    const holding = this.review !== null || (nextReview !== undefined && t >= nextReview);
+    const reviewSoon = nextReview !== undefined && t >= nextReview - BANNER_SECONDS;
+    if (
+      this.bannerIndex < ACT_BANNERS.length &&
+      t >= ACT_BANNERS[this.bannerIndex][0] &&
+      !holding &&
+      !reviewSoon
+    ) {
       this.showBanner(ACT_BANNERS[this.bannerIndex][1]);
       this.bannerIndex++;
     }
-    const nextGate = this.gateTimes[0];
-    if (nextGate !== undefined && t >= nextGate - 0.7 && this.gatePinged !== nextGate) {
-      this.gatePinged = nextGate;
-      const flagger = this.wingmen[randInt(0, this.wingmen.length - 1)];
-      flagger.ping = 1.2;
-      this.game.audio.sfx('gatePing');
-    }
-    if (nextGate !== undefined && t >= nextGate) {
-      this.gateTimes.shift();
-      this.spawnGate();
+    if (holding) {
+      return;
     }
     if (this.epicTimes.length > 0 && t >= this.epicTimes[0]) {
       this.epicTimes.shift();
@@ -362,7 +408,7 @@ export class Stage2Air implements Scene {
         : this.wingmen.length < AGENTS.length &&
           t >= this.lastPodAt + S2.pods.retryEvery &&
           !this.pickups.some((p) => p.kind === 'pod');
-    if (podDue && t < TL.sprintStart - 2 && !this.gateCrowding(t)) {
+    if (podDue && t < TL.sprintStart - 2 && !this.podDelaysReview(t, nextReview)) {
       this.podIndex = Math.min(this.podIndex + 1, S2.pods.at.length);
       this.spawnPod();
     }
@@ -370,9 +416,8 @@ export class Stage2Air implements Scene {
       this.nextCore = t + S2.cores.every * rand(0.8, 1.2);
       this.spawnCore(laneCenter(randInt(0, S2.lanes - 1)), -40);
     }
-    const gateSoon = nextGate !== undefined && t >= nextGate - 1.2;
-    const gateActive = this.gates.some((g) => !g.resolved);
-    if (t >= this.nextWave && !gateSoon && !gateActive) {
+    const reviewImminent = nextReview !== undefined && t >= nextReview - 0.6;
+    if (t >= this.nextWave && !reviewImminent) {
       this.spawnWave(t);
     }
   }
@@ -442,34 +487,19 @@ export class Stage2Air implements Scene {
     return blocked;
   }
 
-  /** True while a pod spawned now would reach the lead together with a gate or hide behind its card. */
-  private gateCrowding(t: number): boolean {
-    const nextGate = this.gateTimes[0];
-    return (
-      (nextGate !== undefined && t >= nextGate - 2.4) ||
-      this.gates.some((g) => !g.resolved && g.y < 200)
-    );
+  /** True if a pod spawned now would still be on its way well after the next review is due. */
+  private podDelaysReview(t: number, nextReview: number | undefined): boolean {
+    if (nextReview === undefined) {
+      return false;
+    }
+    const arrival = t + (this.lead.y + 90) / Math.max(1, this.scrollSpeed * 0.8);
+    return arrival > nextReview + 3;
   }
 
   private createHazard(kind: HazardKind, x: number, y: number): Hazard {
     const [w, h] = HAZARD_SIZE[kind];
     const hp = S2.hazardHp[kind];
     return { kind, x, y, w, h, hp, maxHp: hp, flash: 0, phase: rand(0, TAU), dead: false };
-  }
-
-  private spawnGate(): void {
-    const risky = Math.random() < S2.gates.riskyChance;
-    this.gates.push({
-      y: -60,
-      approveLeft: Math.random() < 0.5,
-      text: pick(risky ? RISKY_DIFFS : CLEAN_DIFFS),
-      risky,
-      resolved: false,
-      chosen: null,
-      verdict: '',
-      verdictColor: COLORS.ink,
-      fx: 0,
-    });
   }
 
   private spawnEpic(release: boolean): void {
@@ -670,7 +700,8 @@ export class Stage2Air implements Scene {
   }
 
   private updateFiring(dt: number): void {
-    if (!this.ending) {
+    // The squadron holds fire during a review, so only the lanes and the review line are on screen.
+    if (!this.ending && !this.review) {
       this.leadFire -= dt;
       if (this.leadFire <= 0) {
         this.leadFire = S2.leadFireInterval;
@@ -790,70 +821,162 @@ export class Stage2Air implements Scene {
     }
   }
 
-  private updateGates(dt: number): void {
-    const { width } = this.game.view;
-    for (const gate of this.gates) {
-      gate.y += S2.gates.speed * dt;
-      gate.fx = Math.max(0, gate.fx - dt);
-      if (!gate.resolved && !this.ending && gate.y >= this.lead.y - 6) {
-        this.resolveGate(gate, this.lead.x < width / 2 ? 'left' : 'right');
-      }
+  // ───────────────────────────── code reviews ─────────────────────────────
+
+  private startReview(): void {
+    const risky = Math.random() < S2.reviews.riskyChance;
+    const lanes: LaneColor[] = Array.from({ length: S2.lanes }, () =>
+      Math.random() < 0.5 ? 'green' : 'red',
+    );
+    if (lanes.every((c) => c === lanes[0])) {
+      const flip = randInt(0, S2.lanes - 1);
+      lanes[flip] = lanes[flip] === 'green' ? 'red' : 'green';
     }
-    this.gates = this.gates.filter((g) => g.y < this.height + 260);
+    this.review = {
+      phase: 'warn',
+      time: 0,
+      lanes,
+      text: pick(risky ? RISKY_DIFFS : CLEAN_DIFFS),
+      risky,
+      lineY: this.reviewLineTop(),
+      chosenLane: null,
+      fx: 0,
+      first: this.reviewsStarted === 0,
+    };
+    this.reviewsStarted++;
+    this.banner = null;
+    this.clearForReview();
+    if (this.wingmen.length > 0) {
+      this.wingmen[randInt(0, this.wingmen.length - 1)].ping = 1.2;
+    }
+    this.game.audio.sfx('gatePing');
   }
 
-  private resolveGate(gate: Gate, side: 'left' | 'right'): void {
+  /** Everything else on screen vanishes in a puff (no points), so the review is all that's left. */
+  private clearForReview(): void {
+    for (const h of this.hazards) {
+      if (!h.dead) {
+        h.dead = true;
+        this.poof(h.x, h.y, 10);
+      }
+    }
+    for (const p of this.pickups) {
+      if (!p.dead) {
+        p.dead = true;
+        this.poof(p.x, p.y, p.kind === 'pod' ? 12 : 7);
+      }
+    }
+    for (const epic of this.epics) {
+      if (!epic.dead) {
+        epic.dead = true;
+        this.poof(epic.x, epic.y, 18);
+      }
+    }
+    this.hazards = [];
+    this.pickups = [];
+    this.epics = [];
+    this.bolts = [];
+  }
+
+  private poof(x: number, y: number, count: number): void {
+    this.game.particles.burst(x, y, {
+      count,
+      color: ['#FFFFFF', '#E2E8F0', '#CBD5E1'],
+      speed: [40, 150],
+      size: [4, 9],
+      life: [0.25, 0.5],
+      shape: 'dot',
+      drag: 2.5,
+    });
+  }
+
+  /** Where the review line starts its sweep: just below the pinned diff card and instruction. */
+  private reviewLineTop(): number {
+    return this.reviewCardY() + 92;
+  }
+
+  private reviewCardY(): number {
+    return this.game.view.safeTop + 10 + 192;
+  }
+
+  private updateReview(dt: number): void {
+    const review = this.review;
+    if (!review) {
+      return;
+    }
+    review.time += dt;
+    review.fx = Math.max(0, review.fx - dt * 1.6);
+    if (review.phase === 'warn') {
+      if (review.time >= S2.reviews.warnSeconds) {
+        review.phase = 'sweep';
+        review.time = 0;
+      }
+    } else if (review.phase === 'sweep') {
+      const p = clamp(review.time / S2.reviews.travelSeconds, 0, 1);
+      review.lineY = lerp(this.reviewLineTop(), this.lead.y, p);
+      if (p >= 1) {
+        if (!this.ending) {
+          this.resolveReview(review, nearestLane(this.lead.x));
+        }
+        review.phase = 'clear';
+        review.time = 0;
+      }
+    } else if (review.time >= REVIEW_CLEAR_SECONDS) {
+      this.review = null;
+      const t = this.t;
+      this.nextWave = Math.max(this.nextWave, t + 0.3);
+      this.nextCore = Math.max(this.nextCore, t + 1.5);
+    }
+  }
+
+  private resolveReview(review: Review, lane: number): void {
     const session = this.session;
-    gate.resolved = true;
-    gate.chosen = side;
-    gate.fx = 1;
-    const approved = (side === 'left') === gate.approveLeft;
+    review.chosenLane = lane;
+    review.fx = 1;
+    const approved = review.lanes[lane] === 'green';
     session.reviewsTotal++;
     const { width } = this.game.view;
     const cx = width / 2;
     const cy = this.lead.y - 110;
-    if (!gate.risky && approved) {
+    let verdict: string;
+    let verdictColor: string;
+    if (!review.risky && approved) {
       session.reviewsCorrect++;
       session.raiseCombo();
       const points = session.addPoints(S2.points.cleanMerge);
       session.repair(S2.stability.cleanMerge);
-      gate.verdict = `CLEAN MERGE ✓ +${points}`;
-      gate.verdictColor = '#047857';
+      verdict = `CLEAN MERGE ✓ +${points}`;
+      verdictColor = '#047857';
       this.game.audio.sfx('merge');
       vibrate(HAPTICS.merge);
       this.shockwaves.push({ x: this.lead.x, y: this.lead.y, r: 10 });
-      for (const h of this.hazards) {
-        if (!h.dead && Math.hypot(h.x - this.lead.x, h.y - this.lead.y) < 300) {
-          this.destroyHazard(h, true);
-        }
-      }
       this.callouts.add(`x${session.combo} COMBO`, cx, cy - 46, {
         color: COLORS.magenta,
         outline: '#FFFFFF',
         size: 24,
       });
-    } else if (gate.risky && !approved) {
+    } else if (review.risky && !approved) {
       session.reviewsCorrect++;
       const points = session.addPoints(S2.points.sharpReviewer);
-      gate.verdict = `SHARP REVIEWER! +${points}`;
-      gate.verdictColor = '#047857';
+      verdict = `SHARP REVIEWER! +${points}`;
+      verdictColor = '#047857';
       this.game.audio.sfx('revert');
       vibrate(HAPTICS.revert);
-    } else if (gate.risky && approved) {
+    } else if (review.risky && approved) {
       session.halveCombo();
-      gate.verdict = 'TURBULENCE! BAD CHANGE SHIPPED';
-      gate.verdictColor = COLORS.red;
+      verdict = 'TURBULENCE! BAD CHANGE SHIPPED';
+      verdictColor = COLORS.red;
       this.game.audio.sfx('turbulence');
       this.game.shake(18);
       this.applyDamage(S2.stability.approveRisky, 'TURBULENCE');
     } else {
       session.resetCombo();
-      gate.verdict = 'REVERTED A CLEAN CHANGE';
-      gate.verdictColor = '#B45309';
+      verdict = 'REVERTED A CLEAN CHANGE';
+      verdictColor = '#B45309';
       this.game.audio.sfx('click');
     }
-    this.callouts.add(gate.verdict, cx, cy, {
-      color: gate.verdictColor,
+    this.callouts.add(verdict, cx, cy, {
+      color: verdictColor,
       outline: '#FFFFFF',
       size: 26,
       duration: 1.4,
@@ -886,18 +1009,37 @@ export class Stage2Air implements Scene {
     this.epics = this.epics.filter((e) => !e.dead);
   }
 
-  private delegate(x: number, y: number): void {
+  /**
+   * Taps (onTarget) only delegate an epic whose drawn box, grown by EPIC_TAP_MARGIN, contains the
+   * tap point; the keyboard delegates whichever epic is nearest to (x, y).
+   */
+  private delegate(x: number, y: number, onTarget: boolean): void {
     if (this.ending) {
-      return;
-    }
-    const candidates = this.epics.filter(
-      (e) => !e.dead && !e.delegated && !e.passed && e.y + e.h / 2 > 0,
-    );
-    if (candidates.length === 0) {
       return;
     }
     const distance = (e: Epic) =>
       Math.hypot(Math.max(0, Math.abs(x - e.x) - e.w / 2), Math.max(0, Math.abs(y - e.y) - e.h / 2));
+    const live = this.epics.filter((e) => !e.dead && !e.delegated && !e.passed && e.y + e.h / 2 > 0);
+    const candidates = onTarget
+      ? live.filter(
+          (e) =>
+            Math.abs(x - e.x) <= e.w / 2 + EPIC_TAP_MARGIN &&
+            Math.abs(y - e.y) <= e.h / 2 + EPIC_TAP_MARGIN,
+        )
+      : live;
+    if (candidates.length === 0) {
+      if (onTarget && live.length > 0) {
+        this.game.particles.burst(x, y, {
+          count: 5,
+          color: withAlpha(COLORS.ink, 0.35),
+          speed: [30, 90],
+          size: [2, 4],
+          life: [0.2, 0.35],
+          shape: 'dot',
+        });
+      }
+      return;
+    }
     const epic = candidates.sort((a, b) => distance(a) - distance(b))[0];
     epic.delegated = true;
     epic.focus = 0;
@@ -956,7 +1098,7 @@ export class Stage2Air implements Scene {
       if (this.ending || p.dead) {
         continue;
       }
-      const size = p.kind === 'pod' ? [86, 44] : [44, 44];
+      const size = p.kind === 'pod' ? [100, 44] : [44, 44];
       if (!rectsOverlap(leadBox, { x: p.x, y: p.y, w: size[0], h: size[1] })) {
         continue;
       }
@@ -1065,7 +1207,7 @@ export class Stage2Air implements Scene {
     } else if (gesture.type === 'hover') {
       this.lead.targetX = gesture.x;
     } else if (gesture.type === 'tap') {
-      this.delegate(gesture.x, gesture.y);
+      this.delegate(gesture.x, gesture.y, true);
     }
   }
 
@@ -1076,12 +1218,13 @@ export class Stage2Air implements Scene {
     switch (action) {
       case 'delegate':
       case 'smash':
-        this.delegate(this.lead.x, this.lead.y);
+        this.delegate(this.lead.x, this.lead.y, false);
         break;
       case 'debugSprint':
         this.session.elapsed = Math.max(this.session.elapsed, TL.sprintStart - 0.5);
-        this.gateTimes.length = 0;
+        this.reviewTimes.length = 0;
         this.epicTimes.length = 0;
+        this.review = null;
         break;
       case 'debugCrash':
         this.session.godMode = false;
@@ -1096,17 +1239,27 @@ export class Stage2Air implements Scene {
   }
 
   debugState(): Record<string, unknown> {
-    const gate = this.gates.find((g) => !g.resolved);
+    const review = this.review;
     return {
       leadX: this.lead.x,
       leadY: this.lead.y,
       width: this.game.view.width,
       wingmen: this.wingmen.length,
-      gate: gate ? { approveLeft: gate.approveLeft, risky: gate.risky, y: gate.y } : null,
+      review: review
+        ? {
+            phase: review.phase,
+            lineY: review.lineY,
+            lanes: [...review.lanes],
+            risky: review.risky,
+            correctColor: review.risky ? 'red' : 'green',
+            laneXs: review.lanes.map((_, lane) => laneCenter(lane)),
+            laneWidth: S2.laneWidth,
+          }
+        : null,
       pods: this.pickups.filter((p) => p.kind === 'pod').map((p) => ({ x: p.x, y: p.y })),
       epics: this.epics
         .filter((e) => !e.dead && !e.delegated && !e.passed && e.y + e.h / 2 > 0)
-        .map((e) => ({ x: e.x, y: e.y })),
+        .map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })),
       ending: this.ending?.kind ?? null,
       kodee: this.kodee.active,
     };
@@ -1131,9 +1284,7 @@ export class Stage2Air implements Scene {
     for (const epic of this.epics) {
       this.renderEpic(ctx, epic);
     }
-    for (const gate of this.gates) {
-      this.renderGate(ctx, gate);
-    }
+    this.renderReviewLanes(ctx);
     this.renderBolts(ctx);
     this.renderSquadron(ctx);
     for (const wave of this.shockwaves) {
@@ -1148,6 +1299,7 @@ export class Stage2Air implements Scene {
       ctx.stroke();
     }
     this.sky.renderClouds(ctx, 1, 0.9);
+    this.renderReviewOverlay(ctx);
     this.game.particles.render(ctx);
     this.callouts.render(ctx);
     this.kodee.render(ctx, this.game.view);
@@ -1482,46 +1634,186 @@ export class Stage2Air implements Scene {
     ctx.restore();
   }
 
-  private renderGate(ctx: CanvasRenderingContext2D, gate: Gate): void {
-    const { width } = this.game.view;
-    const left = 24;
-    const right = width - 24;
-    const mid = width / 2;
-    const zoneH = 46;
-    const sides: Array<['left' | 'right', number, number]> = [
-      ['left', left, mid],
-      ['right', mid, right],
-    ];
-    for (const [side, x0, x1] of sides) {
-      const approve = (side === 'left') === gate.approveLeft;
-      const chosen = gate.chosen === side;
-      ctx.fillStyle = approve ? COLORS.emerald : COLORS.magenta;
-      ctx.globalAlpha = gate.resolved && !chosen ? 0.35 : 0.92;
-      roundRectPath(ctx, x0 + 3, gate.y - zoneH / 2, x1 - x0 - 6, zoneH, 12);
-      ctx.fill();
-      if (chosen && gate.fx > 0) {
-        ctx.fillStyle = `rgba(255, 255, 255, ${gate.fx})`;
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = monoFont(21, 800);
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(approve ? '✓ APPROVE' : '↺ REVERT', (x0 + x1) / 2, gate.y + 1);
+  /** Envelope for the review visuals: fades in during the warning, out during the clear. */
+  private reviewAlpha(review: Review): number {
+    if (review.phase === 'warn') {
+      return clamp(review.time / 0.25, 0, 1);
     }
-    ctx.fillStyle = COLORS.ink;
-    ctx.fillRect(mid - 3, gate.y - zoneH / 2 - 6, 6, zoneH + 12);
+    if (review.phase === 'clear') {
+      return 1 - clamp(review.time / REVIEW_CLEAR_SECONDS, 0, 1);
+    }
+    return 1;
+  }
 
-    if (gate.resolved) {
+  /** Tall green/red lane columns, blinking like a laser warning before the review line arrives. */
+  private renderReviewLanes(ctx: CanvasRenderingContext2D): void {
+    const review = this.review;
+    if (!review) {
       return;
     }
+    const alpha = this.reviewAlpha(review);
+    const blink = review.phase === 'warn' && Math.floor(review.time * 8) % 2 === 1 ? 0.45 : 1;
+    const top = this.reviewLineTop() - 14;
+    const bottom = this.height;
+    const leadLane = nearestLane(this.lead.x);
+    ctx.save();
+    review.lanes.forEach((colorKey, lane) => {
+      const color = LANE_COLORS[colorKey];
+      const x0 = laneCenter(lane) - S2.laneWidth / 2 + 3;
+      const w = S2.laneWidth - 6;
+      const chosen = review.chosenLane === lane;
+      const focus = review.chosenLane === null ? lane === leadLane : chosen;
+      const fade = review.chosenLane !== null && !chosen ? 0.4 : 1;
+      const a = alpha * blink * fade;
+      const fill = ctx.createLinearGradient(0, top, 0, bottom);
+      fill.addColorStop(0, withAlpha(color, (focus ? 0.34 : 0.2) * a));
+      fill.addColorStop(1, withAlpha(color, (focus ? 0.46 : 0.3) * a));
+      ctx.fillStyle = fill;
+      ctx.fillRect(x0, top, w, bottom - top);
+      if (chosen && review.fx > 0) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.5 * review.fx})`;
+        ctx.fillRect(x0, top, w, bottom - top);
+      }
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 16;
+      ctx.strokeStyle = withAlpha(color, 0.95 * a);
+      ctx.lineWidth = focus ? 5 : 3.5;
+      ctx.beginPath();
+      ctx.moveTo(x0, top);
+      ctx.lineTo(x0, bottom);
+      ctx.moveTo(x0 + w, top);
+      ctx.lineTo(x0 + w, bottom);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.8 * a})`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      const cx = laneCenter(lane);
+      const green = colorKey === 'green';
+      ctx.globalAlpha = alpha * fade;
+      ctx.fillStyle = color;
+      roundRectPath(ctx, cx - w / 2 + 6, top + 10, w - 12, 50, 12);
+      ctx.fill();
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = monoFont(22, 800);
+      ctx.fillText(green ? '✓' : '↺', cx, top + 25);
+      ctx.font = monoFont(12, 800);
+      ctx.fillText(green ? 'APPROVE' : 'REVERT', cx, top + 47, w - 18);
+      ctx.globalAlpha = 1;
+    });
+    ctx.restore();
+  }
+
+  /** The review line, the pinned diff card and the instruction, drawn above the squadron. */
+  private renderReviewOverlay(ctx: CanvasRenderingContext2D): void {
+    const review = this.review;
+    if (!review) {
+      return;
+    }
+    const { width } = this.game.view;
+    const alpha = this.reviewAlpha(review);
+    ctx.save();
+    if (review.phase === 'sweep') {
+      const y = review.lineY;
+      ctx.lineCap = 'butt';
+      ctx.shadowBlur = 22;
+      review.lanes.forEach((colorKey, lane) => {
+        const color = LANE_COLORS[colorKey];
+        const x0 = lane === 0 ? 0 : laneCenter(lane) - S2.laneWidth / 2;
+        const x1 = lane === S2.lanes - 1 ? width : laneCenter(lane) + S2.laneWidth / 2;
+        ctx.shadowColor = color;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(x0, y);
+        ctx.lineTo(x1, y);
+        ctx.stroke();
+      });
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+      ctx.fillStyle = COLORS.ink;
+      for (const ex of [8, width - 8]) {
+        ctx.beginPath();
+        ctx.arc(ex, y, 9, 0, TAU);
+        ctx.fill();
+      }
+    } else if (review.phase === 'warn') {
+      const y = this.reviewLineTop();
+      const on = Math.floor(review.time * 8) % 2 === 0;
+      ctx.globalAlpha = alpha * (on ? 0.9 : 0.35);
+      ctx.strokeStyle = COLORS.ink;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([14, 10]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = alpha * (on ? 1 : 0.6);
+      ctx.font = monoFont(24, 800);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const text = '✓ ↺  CODE REVIEW';
+      const w = ctx.measureText(text).width + 44;
+      const cy = this.reviewLineTop() + 130;
+      ctx.fillStyle = COLORS.ink;
+      roundRectPath(ctx, width / 2 - w / 2, cy - 26, w, 52, 26);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillText(text, width / 2, cy + 1);
+    }
+    ctx.restore();
+
+    const slide = review.phase === 'warn' ? 1 - easeOutCubic(clamp(review.time / 0.3, 0, 1)) : 0;
+    const cardY = this.reviewCardY() - slide * 40;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    this.renderDiffCard(ctx, review, width / 2, cardY);
+    this.renderReviewInstruction(ctx, width / 2, cardY + 62);
+    ctx.restore();
+  }
+
+  /** "SAFE CHANGE? FLY GREEN. RISKY? FLY RED." with the colour words in their lane colours. */
+  private renderReviewInstruction(ctx: CanvasRenderingContext2D, cx: number, y: number): void {
+    const parts: Array<[string, string]> = [
+      ['SAFE CHANGE? FLY ', COLORS.ink],
+      ['GREEN', '#047857'],
+      ['. RISKY? FLY ', COLORS.ink],
+      ['RED', COLORS.red],
+      ['.', COLORS.ink],
+    ];
+    ctx.font = monoFont(16, 800);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    const total = parts.reduce((sum, [text]) => sum + ctx.measureText(text).width, 0);
+    let x = cx - total / 2;
+    for (const [text, color] of parts) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 5;
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, y);
+      x += ctx.measureText(text).width;
+    }
+  }
+
+  private renderDiffCard(ctx: CanvasRenderingContext2D, review: Review, cx: number, cy: number): void {
     const cardW = 400;
     const cardH = 84;
-    const cx = mid;
-    const cy = gate.y - 112;
-    const glitch = gate.risky ? Math.sin(this.t * 37) > 0.4 : false;
-    const frame = gate.risky ? (glitch ? COLORS.red : COLORS.magenta) : COLORS.emerald;
+    const glitch = review.risky ? Math.sin(this.t * 37) > 0.4 : false;
+    const frame = review.risky ? (glitch ? COLORS.red : COLORS.magenta) : COLORS.emerald;
     ctx.save();
     ctx.translate(glitch ? rand(-4, 4) : 0, 0);
     ctx.fillStyle = withAlpha(COLORS.ink, 0.94);
@@ -1542,13 +1834,13 @@ export class Stage2Air implements Scene {
     ctx.fillStyle = '#FFFFFF';
     ctx.font = monoFont(22, 800);
     ctx.textAlign = 'center';
-    ctx.fillText(gate.risky ? '!' : '✓', cx - cardW / 2 + 34, cy + 1);
+    ctx.fillText(review.risky ? '!' : '✓', cx - cardW / 2 + 34, cy + 1);
     ctx.font = monoFont(22, 800);
     ctx.textAlign = 'left';
-    ctx.fillStyle = gate.risky ? '#FDA4AF' : '#A7F3D0';
-    const text = gate.risky && glitch ? gate.text.replace(/[aeiou]/g, '#') : gate.text;
+    ctx.fillStyle = review.risky ? '#FDA4AF' : '#A7F3D0';
+    const text = review.risky && glitch ? review.text.replace(/[aeiou]/g, '#') : review.text;
     ctx.fillText(text, cx - cardW / 2 + 62, cy + 10, cardW - 80);
-    if (gate.risky && glitch) {
+    if (review.risky && glitch) {
       ctx.fillStyle = 'rgba(219, 39, 119, 0.5)';
       ctx.fillRect(cx - cardW / 2 + 10, cy + rand(-30, 20), cardW - 20, 6);
     }
@@ -1564,19 +1856,32 @@ export class Stage2Air implements Scene {
       ctx.strokeStyle = withAlpha(agent.color, 0.5 + 0.3 * Math.sin(p.phase * 6));
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.arc(0, 0, 50, 0, TAU);
+      ctx.arc(0, 0, 60, 0, TAU);
       ctx.stroke();
       ctx.fillStyle = agent.color;
-      roundRectPath(ctx, -46, -20, 92, 40, 20);
+      roundRectPath(ctx, -58, -20, 116, 40, 20);
       ctx.fill();
       ctx.strokeStyle = COLORS.ink;
       ctx.lineWidth = 3;
       ctx.stroke();
-      ctx.fillStyle = '#FFFFFF';
+      // Same dark logo badge as the wingman craft, so the pod reads as "this agent joins".
+      ctx.fillStyle = COLORS.ink;
+      ctx.beginPath();
+      ctx.arc(-38, 0, 16, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.stroke();
       ctx.font = monoFont(15, 800);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`+ ${agent.name}`, 0, 1, 82);
+      if (!drawAgentLogo(ctx, agent.id, -38, 0, 21)) {
+        ctx.fillStyle = agent.color;
+        ctx.fillText(agent.name.charAt(0), -38, 1);
+      }
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = monoFont(14, 800);
+      ctx.fillText(`+ ${agent.name}`, 14, 1, 72);
     } else {
       ctx.rotate(Math.sin(p.phase * 2) * 0.3);
       const g = ctx.createLinearGradient(-16, -18, 16, 18);
